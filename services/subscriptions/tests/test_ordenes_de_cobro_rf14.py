@@ -859,6 +859,31 @@ class TestElConsumidor:
     def test_no_es_json(self):
         assert not procesar_candidato(b"{no").confirmar
 
+    @pytest.mark.parametrize("cuerpo", [b"[]", b"null", b"1", b'"texto"'])
+    def test_un_json_que_no_es_objeto_va_a_fallos_y_no_detiene_el_consumidor(
+        self, org, netflix, cuerpo
+    ):
+        # La validación compartida rechaza el sobre antes de leer `datos`, así
+        # que no puede escapar AttributeError y abortar el callback.
+        canal = CanalQueMiraLaBase(org)
+        desenlace = Command().atender(
+            canal, _Metodo(), cuerpo, procesador=procesar_candidato,
+            cola_fallidos=candidato_confirmado.COLA_FALLIDOS,
+        )
+        assert not desenlace.confirmar
+        assert "no es un objeto JSON" in desenlace.motivo
+        assert canal.rechazos == [False]  # sin reencolar: la DLX lo guarda
+        assert not CandidatoAplicado.objects.exists() and not Subscription.objects.exists()
+
+        # El mismo consumidor sigue vivo: el mensaje válido siguiente se aplica.
+        valido = Command().atender(
+            canal, _Metodo(), json.dumps(sobre(org)).encode(), procesador=procesar_candidato,
+            cola_fallidos=candidato_confirmado.COLA_FALLIDOS,
+        )
+        assert valido.confirmar and valido.motivo == "cobro_creado"
+        assert canal.acks == 1 and canal.aplicada_al_confirmar
+        assert canal.rechazos == [False]
+
     def test_una_moneda_fuera_del_catalogo_va_a_fallos(self, org, netflix):
         desenlace = procesar_candidato(json.dumps(sobre(org, moneda="XXX")).encode())
         assert not desenlace.confirmar
