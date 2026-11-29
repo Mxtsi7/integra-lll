@@ -8,7 +8,11 @@ import { pedir } from '../../../../shared/src/api/cliente';
 import { guardarTokens } from '../../../../shared/src/auth';
 import { AuthProvider } from '../../context/AuthContext';
 import { ToastProvider } from '../../context/ToastContext';
-import { ESPERAS_DEL_SEGUIMIENTO_MS } from '../../hooks/useSeguimientoDeOrdenes';
+import {
+  ESPERAS_DEL_SEGUIMIENTO_MS,
+  LIMITE_DE_CADA_CONSULTA_MS,
+  PLAZO_DEL_SEGUIMIENTO_MS,
+} from '../../hooks/useSeguimientoDeOrdenes';
 import { candidatoDePrueba, paginaDeCandidatosDePrueba } from '../../test/candidatosDePrueba';
 import { crearTokenDePrueba } from '../../test/tokensDePrueba';
 import { RevisionDeCandidatos } from './RevisionDeCandidatos';
@@ -38,7 +42,12 @@ let respuestas: Array<() => Promise<unknown>>;
 const responder = (...datos: unknown[]) => {
   respuestas = datos.map((dato) => () => Promise.resolve(dato));
 };
-const consultas = () => vi.mocked(pedir).mock.calls.filter(([ruta]) => String(ruta).startsWith('/candidatos/?')).length;
+const llamadasALaLista = () => vi.mocked(pedir).mock.calls.filter(([ruta]) => String(ruta).startsWith('/candidatos/?'));
+const consultas = () => llamadasALaLista().length;
+/** La señal con la que salió la consulta número `numero` (la 1 es la primera carga). */
+const senalDeLaConsulta = (numero: number) => llamadasALaLista()[numero - 1][1]?.signal;
+/** Una consulta que se queda esperando para siempre, aunque la cancelen. */
+const queNuncaResponde = () => new Promise<never>(() => {});
 
 function diferida<T>() {
   let resolver!: (valor: T) => void;
@@ -243,5 +252,132 @@ describe('resultado final de cada confirmación (RF-14, CU-13)', () => {
     expect(consultas()).toBe(2);
     // El seguimiento de A terminó: tampoco avisa que sigue sin respuesta.
     expect(screen.queryByText(AVISO_SIN_RESPUESTA)).not.toBeInTheDocument();
+  });
+});
+
+describe('una consulta que no responde (RF-14)', () => {
+  const enviada = () => Promise.resolve(pagina(spotify('enviada')));
+
+  it('no deja el seguimiento abierto: avisa dentro de los tres minutos y deja de preguntar', async () => {
+    respuestas = [enviada, queNuncaResponde];
+    await montar();
+
+    await avanzar(5000);
+    expect(consultas()).toBe(2);
+    await avanzar(181_000);
+
+    expect(screen.getByText(AVISO_SIN_RESPUESTA)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Actualizar estado' })).toBeInTheDocument();
+    expect(screen.getByText(TEXTO_ENVIADA)).toBeInTheDocument();
+    const hechas = consultas();
+    await avanzar(181_000);
+    expect(consultas()).toBe(hechas);
+  });
+
+  it('se cancela al vencer su límite y el seguimiento sigue con la siguiente', async () => {
+    respuestas = [enviada, queNuncaResponde, () => Promise.resolve(pagina(spotify('aplicada')))];
+    await montar();
+    await avanzar(ESPERAS_DEL_SEGUIMIENTO_MS[0]);
+    expect(senalDeLaConsulta(2)?.aborted).toBe(false);
+
+    await avanzar(LIMITE_DE_CADA_CONSULTA_MS);
+    expect(senalDeLaConsulta(2)?.aborted).toBe(true);
+    await avanzar(ESPERAS_DEL_SEGUIMIENTO_MS[1]);
+
+    expect(consultas()).toBe(3);
+    expect(screen.getByText(/aplicada en Suscripciones/)).toBeInTheDocument();
+  });
+
+  it('si responde después de vencida, esa respuesta ya no se aplica', async () => {
+    const tardia = diferida<unknown>();
+    respuestas = [enviada, () => tardia.promesa, enviada];
+    await montar();
+    await avanzar(ESPERAS_DEL_SEGUIMIENTO_MS[0]);
+    await avanzar(LIMITE_DE_CADA_CONSULTA_MS);
+
+    await act(async () => tardia.resolver(pagina(spotify('fallida'))));
+
+    expect(screen.getByText(TEXTO_ENVIADA)).toBeInTheDocument();
+  });
+
+  it('después del aviso, «Actualizar estado» vuelve a consultar y lo viejo no pisa el resultado', async () => {
+    const tardia = diferida<unknown>();
+    respuestas = [enviada, () => tardia.promesa, queNuncaResponde];
+    await montar();
+    await avanzar(ESPERAS_DEL_SEGUIMIENTO_MS[0]);
+    await avanzar(181_000);
+
+    responder(pagina(spotify('aplicada')));
+    fireEvent.click(screen.getByRole('button', { name: 'Actualizar estado' }));
+    await avanzar(0);
+    expect(screen.getByText(/aplicada en Suscripciones/)).toBeInTheDocument();
+    await act(async () => tardia.resolver(pagina(spotify('enviada'))));
+
+    expect(screen.getByText(/aplicada en Suscripciones/)).toBeInTheDocument();
+    expect(screen.queryByText(TEXTO_ENVIADA)).not.toBeInTheDocument();
+  });
+
+  it('con respuestas lentas tampoco pasa del plazo', async () => {
+    const lenta = () =>
+      new Promise((resolver) => setTimeout(() => resolver(pagina(spotify('enviada'))), LIMITE_DE_CADA_CONSULTA_MS - 1000));
+    respuestas = [enviada, lenta];
+    await montar();
+
+    await avanzar(PLAZO_DEL_SEGUIMIENTO_MS);
+
+    expect(screen.getByText(AVISO_SIN_RESPUESTA)).toBeInTheDocument();
+  });
+
+  it('el rato con la pestaña oculta no gasta el plazo', async () => {
+    responder(pagina(spotify('enviada')));
+    await montar();
+    await cambiarVisibilidad('hidden');
+    await avanzar(PLAZO_DEL_SEGUIMIENTO_MS * 2);
+
+    await cambiarVisibilidad('visible');
+    await avanzar(ESPERAS_DEL_SEGUIMIENTO_MS[1]);
+
+    expect(consultas()).toBe(3);
+    expect(screen.queryByText(AVISO_SIN_RESPUESTA)).not.toBeInTheDocument();
+  });
+
+  it('salir de la pantalla cancela la consulta en curso', async () => {
+    respuestas = [enviada, queNuncaResponde];
+    const { unmount } = await montar();
+    await avanzar(ESPERAS_DEL_SEGUIMIENTO_MS[0]);
+
+    unmount();
+
+    expect(senalDeLaConsulta(2)?.aborted).toBe(true);
+    await avanzar(PLAZO_DEL_SEGUIMIENTO_MS);
+    expect(consultas()).toBe(2);
+  });
+
+  it('si entra otra sesión con la consulta colgada, al vencer no vuelve a preguntar ni avisa', async () => {
+    respuestas = [enviada, queNuncaResponde];
+    await montar();
+    await avanzar(ESPERAS_DEL_SEGUIMIENTO_MS[0]);
+
+    await act(async () => {
+      guardarTokens({ access_token: TOKEN_DE_B, refresh_token: 'refresh-b' });
+      window.dispatchEvent(new StorageEvent('storage', { key: 'access_token' }));
+    });
+    await avanzar(PLAZO_DEL_SEGUIMIENTO_MS);
+
+    expect(consultas()).toBe(2);
+    expect(screen.queryByText(AVISO_SIN_RESPUESTA)).not.toBeInTheDocument();
+  });
+
+  it('confirmar otro cobro cancela la consulta en curso', async () => {
+    const conPropuesto = () => Promise.resolve(pagina(spotify('enviada'), PROPUESTO));
+    respuestas = [conPropuesto, queNuncaResponde, conPropuesto];
+    await montar();
+    await avanzar(ESPERAS_DEL_SEGUIMIENTO_MS[0]);
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Seleccionar Netflix,/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar 1 cobro' }));
+    await avanzar(0);
+
+    expect(senalDeLaConsulta(2)?.aborted).toBe(true);
   });
 });

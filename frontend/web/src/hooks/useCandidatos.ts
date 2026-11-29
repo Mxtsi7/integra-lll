@@ -13,6 +13,17 @@ function mensajeDeError(error: unknown): string {
 }
 
 /**
+ * La respuesta, o un rechazo apenas se cancela: no depende de que la red atienda la señal, y lo que
+ * llegue después ya no se usa.
+ */
+function salvoCancelacion<T>(respuesta: Promise<T>, senal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolver, rechazar) => {
+    senal.addEventListener('abort', () => rechazar(senal.reason), { once: true });
+    respuesta.then(resolver, rechazar);
+  });
+}
+
+/**
  * S3-CH-04: carga la página de candidatos detectados. Cambiar un filtro vuelve
  * a la página 1: la página que se pidió antes puede no existir con el filtro nuevo.
  */
@@ -67,17 +78,18 @@ export function useCandidatos({ origen, estado, importacion }: FiltrosCandidatos
 
   /**
    * Vuelve a leer la página sin pasar por «cargando»: la lista y la selección siguen ahí hasta que
-   * llega lo nuevo. Si falla, se queda lo que se veía; quien pregunta vuelve a intentarlo.
+   * llega lo nuevo. Si falla o se cancela con `senal`, se queda lo que se veía; quien pregunta vuelve
+   * a intentarlo.
    *
    * Devuelve false si la sesión ya es otra: no tiene sentido seguir preguntando por esta lista.
    */
-  const refrescar = useCallback(async (): Promise<boolean> => {
+  const refrescar = useCallback(async (senal: AbortSignal): Promise<boolean> => {
     if (capturarSesion() !== sesion) return false; // con otra sesión no se pregunta: la lista es de la anterior
     const cargaAlPedir = numeroDeCarga.current;
     numeroDeRefresco.current += 1;
     const refresco = numeroDeRefresco.current;
     try {
-      const datos = await getCandidatos({ origen, estado, importacion, pagina });
+      const datos = await salvoCancelacion(getCandidatos({ origen, estado, importacion, pagina }, { signal: senal }), senal);
       const esLoUltimo = cargaAlPedir === numeroDeCarga.current && refresco === numeroDeRefresco.current;
       if (esLoUltimo && capturarSesion() === sesion) {
         setCarga((actual) => (actual.tipo === 'listo' ? { tipo: 'listo', datos } : actual));
