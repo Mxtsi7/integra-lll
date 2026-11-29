@@ -85,7 +85,7 @@ Contrato expuesto por `UsuarioActualSerializer`:
 - **Pruebas:** `frontend/web/src/hooks/usePermisosPlan.test.tsx` (6 pruebas de integración de ciclo de vida, sesión y reintentos).
 
 ### 4.3. Componente UI `BloqueoPremium` (`web`)
-- **Archivo:** `frontend/web/src/components/planes/BloqueoPremium.tsx` y `BloqueoPremium.module.css`
+- **Archivo:** `frontend/web/src/components/Planes/BloqueoPremium.tsx` y `BloqueoPremium.module.css`
 - **Funcionalidades:**
   - Envuelve cualquier componente o vista que requiera permisos Premium.
   - Si el usuario cuenta con el feature activo, renderiza los `children` sin interferencias.
@@ -93,7 +93,7 @@ Contrato expuesto por `UsuarioActualSerializer`:
   - Si ocurre un error de transporte o servidor, renderiza `ErrorConReintento` para volver a consultar los permisos sin asumir privilegios.
   - Si el usuario no tiene la suscripción requerida, muestra la tarjeta de restricción con descripción de beneficios y botón/enlace de mejora a Premium.
   - Se exporta también `BloqueoPremiumAuto` para vistas que deseen instanciar el hook internamente de forma declarativa.
-- **Pruebas:** `frontend/web/src/components/planes/BloqueoPremium.test.tsx` (5 pruebas de interfaz y accesibilidad).
+- **Pruebas:** `frontend/web/src/components/Planes/BloqueoPremium.test.tsx` (5 pruebas de interfaz y accesibilidad).
 
 ### 4.4. Integración en Pantallas
 
@@ -116,7 +116,7 @@ Contrato expuesto por `UsuarioActualSerializer`:
 | :--- | :--- | :---: | :---: |
 | Reglas puras de planes | `shared/src/api/planes.test.ts` | 12 | Aprobado |
 | Hook de permisos y sesión | `web/src/hooks/usePermisosPlan.test.tsx` | 6 | Aprobado |
-| Componente BloqueoPremium | `web/src/components/planes/BloqueoPremium.test.tsx` | 5 | Aprobado |
+| Componente BloqueoPremium | `web/src/components/Planes/BloqueoPremium.test.tsx` | 5 | Aprobado |
 | Asistente Financiero (con bloqueo) | `web/src/pages/AsistentePage.premium.test.tsx` | 6 | Aprobado |
 | Asistente Financiero (regresiones) | `web/src/pages/AsistentePage.test.tsx`, `.sesion.test.tsx` | 12 | Aprobado |
 | Ajustes / Configuración (Plan) | `web/src/pages/ConfiguracionPage.plan.test.tsx` | 4 | Aprobado |

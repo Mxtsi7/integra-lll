@@ -1,6 +1,6 @@
 import { AppLayout } from '../components/layout/AppLayout';
 import { ChatAsistente } from '../components/asistente/ChatAsistente';
-import { BloqueoPremium } from '../components/planes/BloqueoPremium';
+import { BloqueoPremium } from '../components/Planes/BloqueoPremium';
 import { useAsistente } from '../hooks/useAsistente';
 import { usePermisosPlan } from '../hooks/usePermisosPlan';
 
