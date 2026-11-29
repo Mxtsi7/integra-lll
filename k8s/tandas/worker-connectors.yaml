@@ -82,7 +82,8 @@ metadata:
 spec:
   # Una vez al día, de madrugada en Chile (el clúster corre en UTC).
   schedule: "0 8 * * *"
-  # Llega suspendido, como todo CronJob de tanda: se habilita a mano.
+  # Llega suspendido, como todo CronJob de tanda: se habilita a mano. Solo la
+  # primera vez: desplegar-satelite.sh conserva el estado de uno que ya existe.
   suspend: true
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 3600
