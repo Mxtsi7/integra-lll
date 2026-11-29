@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ErrorDeApi, getCandidatos, type ConsultaCandidatos } from '@ojoalgasto/shared';
 import type { CargaCandidatos } from '../components/candidatos/cargaCandidatos';
 import { useAuth } from '../context/AuthContext';
@@ -30,10 +30,14 @@ export function useCandidatos({ origen, estado, importacion }: FiltrosCandidatos
 
   const [recargas, setRecargas] = useState(0);
   const [carga, setCarga] = useState<CargaCandidatos>({ tipo: 'cargando' });
+  // Cada carga y cada refresco llevan su número: una respuesta que salió antes de una más nueva no la pisa.
+  const numeroDeCarga = useRef(0);
+  const numeroDeRefresco = useRef(0);
 
   useEffect(() => {
     let vigente = true;
     const sigueVigente = () => vigente && capturarSesion() === sesion;
+    numeroDeCarga.current += 1;
     setCarga({ tipo: 'cargando' });
     getCandidatos({ origen, estado, importacion, pagina })
       .then((datos) => {
@@ -61,5 +65,28 @@ export function useCandidatos({ origen, estado, importacion }: FiltrosCandidatos
   );
   const recargar = useCallback(() => setRecargas((actual) => actual + 1), []);
 
-  return { carga, pagina, irAPagina, recargar };
+  /**
+   * Vuelve a leer la página sin pasar por «cargando»: la lista y la selección siguen ahí hasta que
+   * llega lo nuevo. Si falla, se queda lo que se veía; quien pregunta vuelve a intentarlo.
+   *
+   * Devuelve false si la sesión ya es otra: no tiene sentido seguir preguntando por esta lista.
+   */
+  const refrescar = useCallback(async (): Promise<boolean> => {
+    if (capturarSesion() !== sesion) return false; // con otra sesión no se pregunta: la lista es de la anterior
+    const cargaAlPedir = numeroDeCarga.current;
+    numeroDeRefresco.current += 1;
+    const refresco = numeroDeRefresco.current;
+    try {
+      const datos = await getCandidatos({ origen, estado, importacion, pagina });
+      const esLoUltimo = cargaAlPedir === numeroDeCarga.current && refresco === numeroDeRefresco.current;
+      if (esLoUltimo && capturarSesion() === sesion) {
+        setCarga((actual) => (actual.tipo === 'listo' ? { tipo: 'listo', datos } : actual));
+      }
+    } catch {
+      // Es una lectura de fondo: un fallo no borra la lista ni interrumpe a la persona.
+    }
+    return capturarSesion() === sesion;
+  }, [origen, estado, importacion, pagina, capturarSesion, sesion]);
+
+  return { carga, pagina, irAPagina, recargar, refrescar };
 }

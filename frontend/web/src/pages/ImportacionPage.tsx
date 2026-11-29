@@ -176,8 +176,8 @@ function Candidatos({ importacion: imp }: { importacion: Importacion }) {
     <div className={styles.candidatos}>
       <p>
         Encontramos {anterior === 1 ? '1 cobro posible' : `${anterior.toLocaleString('es-CL')} cobros posibles`}.{' '}
-        <strong>Todavía no se creó ni cambió ninguna suscripción:</strong> revísalos en «Cobros encontrados» y confirma
-        los que reconozcas.
+        <strong>Nada se registra en tus suscripciones hasta que confirmes un cobro:</strong> revísalos en «Cobros
+        encontrados» y confirma los que reconozcas.
       </p>
       {yaImportadas > 0 && <p>{avisoYaImportadas}</p>}
     </div>
