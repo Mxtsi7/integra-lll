@@ -181,8 +181,11 @@ Después, `bash k8s/desplegar-satelite.sh notifications` lo traslada al
 satélite. Los avisos de cobros que ya pasaron no salen (`aviso_vencido`), así
 que habilitar el despacho no manda correos viejos.
 
-El CronJob llega suspendido. Verificar que no exista otro Job activo y crear
-uno manual con nombre único. `Forbid` no protege Jobs manuales.
+El CronJob llega suspendido la primera vez. Después, `desplegar-satelite.sh`
+conserva su estado: si alguien lo habilitó, un nuevo despliegue lo deja
+habilitado, y si estaba suspendido sigue suspendido. Verificar que no exista
+otro Job activo y crear uno manual con nombre único. `Forbid` no protege Jobs
+manuales.
 
 ```bash
 kubectl get jobs

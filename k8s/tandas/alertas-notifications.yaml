@@ -60,6 +60,8 @@ spec:
   # desplegado todavia, y en la tanda se quiere decidir cuando empieza. Se
   # habilita a mano al entrar:
   #   kubectl patch cronjob generar-alertas -p '{"spec":{"suspend":false}}'
+  # Solo la PRIMERA vez: desplegar-satelite.sh lee el estado vivo y, si ya
+  # estaba activo, lo deja activo (k8s/satelite.py, «suspension»).
   #
   # Ojo: `suspend` frena las corridas NUEVAS, no las que ya estan andando, y
   # `concurrencyPolicy` no gobierna un Job creado a mano desde la plantilla.
