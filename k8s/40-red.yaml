@@ -211,11 +211,12 @@ spec:
         # connectors repartido (k8s/reparto.env, NS_CONNECTORS): su worker, su
         # purga y, cuando haya cupo de Services, su API. Solo ese namespace y
         # solo esas apps; un podSelector sin namespaceSelector no los alcanza.
+        # analytics (NS_ANALYTICS) vive en el mismo namespace: API y consumidor.
         - namespaceSelector:
             matchLabels: { kubernetes.io/metadata.name: student-casolis }
           podSelector:
             matchExpressions:
-              - { key: app, operator: In, values: [connectors, connectors-worker] }
+              - { key: app, operator: In, values: [connectors, connectors-worker, analytics] }
       ports:
         - { protocol: TCP, port: 5432 }
     # notifications repartido (k8s/reparto.env, NS_NOTIFICATIONS): la API, el
@@ -274,10 +275,13 @@ spec:
               - { key: app, operator: In, values: [auth, auth-eliminaciones, subscriptions, connectors, analytics, notifications, subscriptions-worker, subscriptions-beat, connectors-worker, analytics-worker] }
         # El worker de connectors repartido publica las órdenes de cobro
         # (RF-14). Solo el worker: la API y la purga no hablan con el broker.
+        # analytics repartido (NS_ANALYTICS, mismo namespace): su consumidor
+        # de solapamientos.
         - namespaceSelector:
             matchLabels: { kubernetes.io/metadata.name: student-casolis }
           podSelector:
-            matchLabels: { app: connectors-worker }
+            matchExpressions:
+              - { key: app, operator: In, values: [connectors-worker, analytics] }
       ports:
         - { protocol: TCP, port: 5672 }
     # notifications repartido (k8s/reparto.env, NS_NOTIFICATIONS): la API, el

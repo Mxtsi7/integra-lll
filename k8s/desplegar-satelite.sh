@@ -27,14 +27,24 @@ cd "$RAIZ"
 
 SERVICIO="${1:-}"
 # Por servicio: puerto, clave de reparto, qué claves del Secret global lee,
-# si usa RabbitMQ, si tiene un consumidor al que esperar y qué Deployments
-# tienen que quedar arriba antes de apuntar el núcleo.
+# si usa RabbitMQ, si tiene un consumidor al que esperar (y qué línea escribe
+# cuando ya escucha) y qué Deployments tienen que quedar arriba antes de
+# apuntar el núcleo.
+LINEA_CONSUMIDOR="Escuchando "
 case "$SERVICIO" in
   notifications)
     PUERTO=8005; CLAVE_REPARTO=NS_NOTIFICATIONS
     CLAVES_GLOBALES=SECRET_KEY,ELIMINACION_INTERNA_SECRET
     USA_RABBITMQ=1; ESPERA_CONSUMIDOR=1
     DEPLOYMENTS="notifications" ;;
+  analytics)
+    PUERTO=8004; CLAVE_REPARTO=NS_ANALYTICS
+    CLAVES_GLOBALES=SECRET_KEY,ELIMINACION_INTERNA_SECRET
+    # El consumidor de solapamientos va en el mismo pod que la API, como en
+    # notifications. Escribe esta línea después de declarar su topología.
+    USA_RABBITMQ=1; ESPERA_CONSUMIDOR=1
+    LINEA_CONSUMIDOR="Consumiendo solapamientos"
+    DEPLOYMENTS="analytics" ;;
   connectors)
     PUERTO=8003; CLAVE_REPARTO=NS_CONNECTORS
     # CLAVES_CIFRADO cifra los tokens de las cuentas conectadas: solo viaja
@@ -44,8 +54,7 @@ case "$SERVICIO" in
     # consumidor al que esperar; el que las aplica es el de subscriptions.
     USA_RABBITMQ=1; ESPERA_CONSUMIDOR=0
     DEPLOYMENTS="connectors connectors-worker" ;;
-  *) echo "Uso: desplegar-satelite.sh notifications|connectors" >&2
-     echo "(analytics todavía no tiene manifiestos: ver k8s/tandas/perfiles.yaml)" >&2
+  *) echo "Uso: desplegar-satelite.sh notifications|connectors|analytics" >&2
      exit 1 ;;
 esac
 
@@ -236,7 +245,7 @@ echo "── esperando al consumidor ──"
 escuchando=0
 vence=$(( $(date +%s) + PLAZO_CONSUMIDOR + 1 ))
 while :; do
-  if kubectl logs "deployment/$SERVICIO" -n "$NS_SATELITE" -c consumidor --tail=50 2>/dev/null | grep -q "Escuchando "; then
+  if kubectl logs "deployment/$SERVICIO" -n "$NS_SATELITE" -c consumidor --tail=50 2>/dev/null | grep -qF "$LINEA_CONSUMIDOR"; then
     escuchando=1
     break
   fi

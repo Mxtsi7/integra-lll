@@ -43,11 +43,11 @@ tandas:
 
   analytics:
     descripcion: >-
-      API y worker en dos pods. Elegir un flujo cuyas dependencias estén
-      presentes; no simular una ausente para declarar éxito.
-    pausar: [subscriptions-beat]
-    extra: []
+      API y consumidor de solapamientos en un pod, en el namespace de
+      NS_ANALYTICS (k8s/tandas/analytics.yaml). Elegir un flujo cuyas
+      dependencias estén presentes; no simular una ausente para declarar
+      éxito: sin ANTHROPIC_API_KEY lo que usa IA no responde.
+    pausar: []
+    extra: ["k8s/tandas/analytics.yaml"]
     faltan:
-      - "Deployment de analytics y de analytics-worker"
-      - "Service de analytics y su ruta en el Gateway"
-      - "imagen ojoalgasto-analytics: desplegar.sh no la construye"
+      - "ANTHROPIC_API_KEY en un Secret, para el asistente y las explicaciones con IA"

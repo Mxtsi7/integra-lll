@@ -72,6 +72,7 @@ def _renderizar(tmp_path, reparto):
         _bloque(guion, "leer_reparto() {", "}"),
         _bloque(guion, 'NS_NOTIFICATIONS="$(leer_reparto NS_NOTIFICATIONS)"', "fi"),
         _bloque(guion, 'NS_CONNECTORS="$(leer_reparto NS_CONNECTORS)"', "fi"),
+        _bloque(guion, 'NS_ANALYTICS="$(leer_reparto NS_ANALYTICS)"', "fi"),
         _bloque(guion, 'CONNECTORS_API="$(leer_reparto CONNECTORS_API)"', "fi"),
         _bloque(guion, "renderizar() {", "}"),
         "renderizar k8s/00-configuracion.yaml",
@@ -108,6 +109,23 @@ def test_con_connectors_repartido_el_nucleo_lo_busca_en_su_satelite(tmp_path):
     assert datos["URL_NOTIFICATIONS"] == f"http://notifications.{SATELITE}:8005"
     # Guarda datos de organizaciones: entra a la lista de borrado.
     assert datos["ELIMINACION_DESTINOS"] == "subscriptions,notifications,connectors"
+
+
+@pytest.mark.skipif(BASH is None, reason="Requiere bash")
+def test_con_analytics_repartido_el_nucleo_lo_busca_y_lo_borra_en_su_satelite(tmp_path):
+    datos = _renderizar(tmp_path, f"NS_NUCLEO=student-nucleo\nNS_NOTIFICATIONS={SATELITE}\n"
+                                  "NS_CONNECTORS=student-otro\nNS_ANALYTICS=student-otro\n")
+    assert datos["URL_ANALYTICS"] == "http://analytics.student-otro:8004"
+    assert datos["ELIMINACION_DESTINOS"].split(",") == ["subscriptions", "notifications", "connectors", "analytics"]
+
+
+@pytest.mark.skipif(BASH is None, reason="Requiere bash")
+def test_sin_analytics_repartido_no_entra_en_el_borrado(tmp_path):
+    """Sin reparto, analytics no está desplegado: un destino de borrado que
+    no contesta dejaría cada eliminación de organización esperando."""
+    datos = _renderizar(tmp_path, f"NS_NUCLEO=student-nucleo\nNS_NOTIFICATIONS={SATELITE}\n")
+    assert datos["URL_ANALYTICS"] == "http://analytics:8004"
+    assert "analytics" not in datos["ELIMINACION_DESTINOS"].split(",")
 
 
 @pytest.mark.skipif(BASH is None, reason="Requiere bash")
@@ -171,7 +189,7 @@ def test_del_secreto_global_solo_cruza_lo_que_el_servicio_lee():
     guion = _texto("k8s/desplegar-satelite.sh")
     assert 'trasladar_secreto ojoalgasto "$CLAVES_GLOBALES"' in guion
     servicios = _servicios_del_satelite()
-    assert set(servicios) == {"notifications", "connectors"}
+    assert set(servicios) == {"notifications", "connectors", "analytics"}
     for nombre, datos in servicios.items():
         globales = set(datos["CLAVES_GLOBALES"].split(","))
         assert not {"JWT_SECRET", "POSTGRES_PASSWORD", "DATABASE_URL"} & globales, nombre

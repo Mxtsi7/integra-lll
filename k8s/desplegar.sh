@@ -76,6 +76,15 @@ if [ -n "$NS_CONNECTORS" ]; then
   # organización: tiene que estar en la lista de borrado.
   DESTINOS_ELIMINACION="$DESTINOS_ELIMINACION,connectors"
 fi
+NS_ANALYTICS="$(leer_reparto NS_ANALYTICS)"
+URL_ANALYTICS="http://analytics:8004"
+if [ -n "$NS_ANALYTICS" ]; then
+  URL_ANALYTICS="http://analytics.$NS_ANALYTICS:8004"
+  # Guarda proyecciones y recomendaciones de cada organización: tiene que
+  # estar en la lista de borrado. Sin reparto, analytics no está desplegado y
+  # no se agrega: un destino que no contesta dejaría el borrado esperando.
+  DESTINOS_ELIMINACION="$DESTINOS_ELIMINACION,analytics"
+fi
 # Mientras la cuota global de Services esté llena, la API de connectors corre
 # dentro del pod `web` (k8s/parches/connectors-api-en-web.yaml). Solo `web`.
 CONNECTORS_API="$(leer_reparto CONNECTORS_API)"
@@ -94,6 +103,7 @@ renderizar() {
       -e "s|ojoalgasto-forellana.dev.censei.cl|$HOST_PUBLICO|g" \
       -e "s|^\(  URL_NOTIFICATIONS:\) .*\$|\1 $URL_NOTIFICATIONS|" \
       -e "s|^\(  URL_CONNECTORS:\) .*\$|\1 $URL_CONNECTORS|" \
+      -e "s|^\(  URL_ANALYTICS:\) .*\$|\1 $URL_ANALYTICS|" \
       -e "s|^\(  ELIMINACION_DESTINOS:\) .*\$|\1 $DESTINOS_ELIMINACION|" \
       -e "s|^\(  ALLOWED_HOSTS: .*\)\$|\1$HOSTS_AUTH_SATELITE|" \
       "$1"
