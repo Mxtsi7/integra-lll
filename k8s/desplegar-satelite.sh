@@ -152,6 +152,39 @@ for f in "k8s/tandas/$SERVICIO.yaml" "k8s/tandas/alertas-$SERVICIO.yaml" "k8s/ta
   sed -e "s|$MARCA_IMAGEN|$IMAGEN|g" "$f"
 done > "$MANIFIESTOS"
 
+echo "── el estado de los CronJobs que ya existen ──"
+# Un CronJob llega SUSPENDIDO la primera vez (su manifiesto dice
+# `suspend: true`) y alguien lo habilita a mano cuando corresponde. Aplicar el
+# manifiesto tal cual lo volvía a suspender en cada despliegue: el 29-11-2026
+# uno dejó sin correos de alertas y sin purga a dos CronJobs activos. Así que
+# se lee el estado vivo y el que estaba activo sigue activo; el nuevo y el
+# suspendido quedan como dice el manifiesto.
+#
+# `--ignore-not-found` distingue «no existe» (salida vacía, sale bien) de un
+# error al leer (sale mal): sin saber el estado no se decide, se aborta antes
+# de copiar un solo secreto. `nombre=` sin valor es un CronJob sin el campo,
+# que Kubernetes trata como activo.
+CRONJOBS="$("$PYTHON" k8s/satelite.py cronjobs --archivo "$MANIFIESTOS" | tr -d '\r')"
+ACTIVOS=""
+for cronjob in $CRONJOBS; do
+  if ! vivo="$(kubectl get cronjob "$cronjob" -n "$NS_SATELITE" --ignore-not-found \
+                 -o jsonpath='{.metadata.name}={.spec.suspend}')"; then
+    echo "No se pudo leer el CronJob $cronjob en $NS_SATELITE: no se decide su estado y no se despliega." >&2
+    exit 1
+  fi
+  case "$vivo" in
+    "") echo "   $cronjob: nuevo, llega suspendido (se habilita a mano)" ;;
+    "$cronjob=true") echo "   $cronjob: suspendido, sigue suspendido" ;;
+    "$cronjob=false" | "$cronjob=")
+      echo "   $cronjob: activo, sigue activo"
+      ACTIVOS="${ACTIVOS:+$ACTIVOS,}$cronjob" ;;
+    *) echo "Respuesta inesperada al leer el CronJob $cronjob: no se despliega." >&2; exit 1 ;;
+  esac
+done
+if [ -n "$ACTIVOS" ]; then
+  "$PYTHON" k8s/satelite.py suspension --archivo "$MANIFIESTOS" --activos "$ACTIVOS"
+fi
+
 echo "── validando los manifiestos contra el servidor ──"
 # Pasa por la cuota, el LimitRange y los permisos del satélite sin guardar
 # nada. Si el servidor los rechaza, se aborta acá: sin un solo secreto copiado.
