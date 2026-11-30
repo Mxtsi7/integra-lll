@@ -225,7 +225,7 @@ describe('los botones Confirmar y Rechazar, con una decisión inventada (S3-CH-0
       const aviso = resultadoDeConfirmar();
       expect(aviso).toHaveAttribute('role', 'status');
       expect(aviso).toHaveTextContent('Confirmaste 2 cobros.');
-      expect(aviso).toHaveTextContent('Las órdenes se envían a Suscripciones; revisa ahí la suscripción y el cobro.');
+      expect(aviso).toHaveTextContent('Las órdenes se envían a Suscripciones; el estado de cada cobro se actualiza en la lista.');
       expect(aviso).toHaveTextContent('Spotify: confirmado');
       expect(aviso).toHaveTextContent('Netflix: confirmado');
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();

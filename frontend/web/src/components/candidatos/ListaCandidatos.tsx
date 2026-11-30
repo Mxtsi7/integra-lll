@@ -19,6 +19,8 @@ interface ListaCandidatosProps {
   seleccion?: SeleccionDeCandidatos;
   /** Sin esto la lista no confirma ni rechaza, ni muestra resultados (S3-CH-08 y S3-CH-09). Necesita la selección. */
   decisiones?: DecisionesDeCandidatos;
+  /** Presente cuando se dejó de preguntar por órdenes que siguen sin respuesta de Suscripciones. */
+  sinRespuesta?: { alActualizar: () => void };
 }
 
 /**
@@ -26,7 +28,7 @@ interface ListaCandidatosProps {
  * lo que le llega: no sabe de dónde vienen los datos (eso lo hace useCandidatos),
  * así que se prueba con datos inventados.
  */
-export function ListaCandidatos({ carga, pagina, alCambiarPagina, alReintentar, seleccion, decisiones }: ListaCandidatosProps) {
+export function ListaCandidatos({ carga, pagina, alCambiarPagina, alReintentar, seleccion, decisiones, sinRespuesta }: ListaCandidatosProps) {
   // La sección queda montada en todos los estados. «Anterior», «Siguiente» y
   // «Reintentar» desaparecen mientras se carga: sin esto el foco caería al
   // inicio de la página y quien usa teclado tendría que recorrerla otra vez.
@@ -55,6 +57,11 @@ export function ListaCandidatos({ carga, pagina, alCambiarPagina, alReintentar, 
     decisiones?.alCerrarResultado();
     llevarElFocoALaLista();
   };
+  // El aviso desaparece al usarse: el foco queda en la lista.
+  const actualizarEstado = () => {
+    sinRespuesta?.alActualizar();
+    llevarElFocoALaLista();
+  };
 
   return (
     <section
@@ -65,6 +72,16 @@ export function ListaCandidatos({ carga, pagina, alCambiarPagina, alReintentar, 
       className={styles.lista}
     >
       {decisiones?.resultado && <ResultadoDeDecisiones resultado={decisiones.resultado} alCerrar={cerrarResultado} />}
+      {sinRespuesta && (
+        <div role="status" className={styles.resultado}>
+          <p className={styles.resumenResultado}>
+            Suscripciones todavía no responde por algunos cobros. Puedes actualizar su estado más tarde.
+          </p>
+          <Boton variante="secundario" tamano="s" onClick={actualizarEstado}>
+            Actualizar estado
+          </Boton>
+        </div>
+      )}
       {carga.tipo === 'cargando' && (
         <p role="status" className={styles.espera}>
           Cargando los cobros encontrados…
@@ -298,7 +315,7 @@ const TEXTOS_DEL_RESULTADO: Record<AccionDeCandidato, TextosDelResultado> = {
     hecho: 'confirmado',
     verbo: 'confirmar',
     dichoEnPasado: 'Confirmaste',
-    pendiente: 'Las órdenes se envían a Suscripciones; revisa ahí la suscripción y el cobro.',
+    pendiente: 'Las órdenes se envían a Suscripciones; el estado de cada cobro se actualiza en la lista.',
   },
   rechazar: {
     etiqueta: 'Resultado del rechazo',
