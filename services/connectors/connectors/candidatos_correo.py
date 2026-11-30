@@ -54,8 +54,17 @@ original, y la confirmación (S3-FE-15) no lo deja pasar sin resolverlo.
 Un correo que no habla de ningún cobro —sin una sola frase de S3-FE-08 y sin
 un monto— no es un candidato ni un problema: se descarta y se cuenta. El
 filtro de los lectores es amplio a propósito ("uno que sobra lo descarta
-S3-FE-08", `lectura_correo.PALABRAS_DE_COBRO`). Si trae un monto, en cambio,
-queda como `tipo_incierto`: puede ser un cobro escrito de otra forma.
+S3-FE-08", `lectura_correo.PALABRAS_DE_COBRO`). Si trae un monto y lo manda un
+servicio reconocido o ambiguo, en cambio, queda como `tipo_incierto`: puede
+ser un cobro escrito de otra forma.
+
+Un monto sin ninguna frase de cobro, de un remitente que no es un servicio
+conocido, también se descarta. En un buzón real eso es publicidad —«$4.000 de
+descuento», «gana $5.000»— y llega por decenas: en la primera lectura contra
+una cuenta de verdad (30-11-2026) fueron 49 de los 54 mensajes que quedaron
+para revisión, y ninguno era un cobro. Dejarlos ahí escondía los pocos que sí
+había que mirar. Lo que tiene frases de cobro contradictorias sigue quedando
+para revisión, venga de quien venga.
 
 ── La evidencia ────────────────────────────────────────────────────────────
 Lo mínimo para encontrar el correo y entender cada dato sin volver a leerlo:
@@ -87,6 +96,7 @@ from .candidatos import ORIGEN_CORREO, Candidato
 from .datos_del_cobro import AMBIGUO, AUSENTE, SUPUESTO, Campo, DatosDelCobro, datos_de
 from .lectura_correo import LARGO_MAXIMO_ID_MENSAJE, MensajeCorreo, PaginaDeMensajes
 from .models import CobroCandidato, CuentaConectada, Importacion
+from .normalizacion import DESCONOCIDO
 from .origen_correo import OrigenDelMensaje, identificador_del_proveedor, origen_de
 from .tipo_de_aviso import AVISO_DE_COBRO, COBRO_REALIZADO, Clasificacion, clasificar
 
@@ -314,7 +324,12 @@ def _candidato_de(mensaje: MensajeCorreo, origen: OrigenDelMensaje, *, organizac
     clasificacion = clasificar(mensaje)
     datos = datos_de(mensaje)
     if clasificacion.incierto:
-        if not clasificacion.evidencia and datos.importe.estado == AUSENTE:
+        if not clasificacion.evidencia and (
+            datos.importe.estado == AUSENTE or origen.servicio.resultado == DESCONOCIDO
+        ):
+            # Sin una sola frase de cobro. Si además no hay monto, o el monto
+            # lo manda alguien que no es un servicio conocido, es publicidad
+            # («$4.000 de descuento»): se descarta. Ver la cabecera del módulo.
             return None
         raise _ParaRevision(TIPO_INCIERTO, clasificacion.motivo)
     importe = _importe(datos)
