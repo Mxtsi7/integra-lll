@@ -8,6 +8,7 @@ import styles from "./SusForm.module.css";
 export interface EditarSuscripcionFormData {
   id: string;
   nombre: string;
+  dominioUso?: string;
   monto: string;
   moneda: Moneda;
   frecuencia: Frecuencia;
@@ -22,6 +23,8 @@ interface EditarSuscripcionFormProps {
   isSaving?: boolean;
   /** Mensaje si el guardado falló. Se muestra dentro del formulario. */
   error?: string | null;
+  errorDominio?: string;
+  onCambiarDominio?: () => void;
   /**
    * Avisa si hay cambios sin guardar respecto de los datos con que se abrió
    * (CH-16). Lo usa Homepage para preguntar antes de cerrar.
@@ -32,6 +35,7 @@ interface EditarSuscripcionFormProps {
 const DEFAULT_SUSCRIPCION: EditarSuscripcionFormData = {
   id: "",
   nombre: "",
+  dominioUso: "",
   monto: "",
   moneda: "",
   frecuencia: "" as Frecuencia,
@@ -43,6 +47,7 @@ export function aFormulario(suscripcion: Suscripcion): EditarSuscripcionFormData
   return {
     id: suscripcion.id,
     nombre: suscripcion.nombre,
+    dominioUso: suscripcion.dominio_uso ?? "",
     monto: String(suscripcion.monto),
     moneda: suscripcion.moneda,
     frecuencia: suscripcion.frecuencia,
@@ -56,12 +61,14 @@ export function EditarSuscripcionForm({
   onCancel,
   isSaving = false,
   error = null,
+  errorDominio,
+  onCambiarDominio,
   onCambiosSinGuardar,
 }: EditarSuscripcionFormProps) {
   const [formData, setFormData] = useState<EditarSuscripcionFormData>(suscripcion);
   // Los datos con que se abrió: contra ellos se comparan los cambios (CH-16).
   const [inicial] = useState<EditarSuscripcionFormData>(suscripcion);
-  const hayCambios = (Object.keys(inicial) as (keyof EditarSuscripcionFormData)[]).some(
+  const hayCambios = (Object.keys(formData) as (keyof EditarSuscripcionFormData)[]).some(
     (campo) => formData[campo] !== inicial[campo],
   );
   useEffect(() => {
@@ -106,6 +113,17 @@ export function EditarSuscripcionForm({
           value={formData.nombre}
           onChange={(evento) => handleChange("nombre", evento.target.value)}
           autoFocus
+        />
+
+        <CampoTexto
+          etiqueta="Dominio para medir uso (opcional)"
+          placeholder="www.ejemplo.com"
+          value={formData.dominioUso ?? ""}
+          error={errorDominio}
+          onChange={(evento) => {
+            handleChange("dominioUso", evento.target.value);
+            onCambiarDominio?.();
+          }}
         />
 
         <div className={styles.filaDoble}>

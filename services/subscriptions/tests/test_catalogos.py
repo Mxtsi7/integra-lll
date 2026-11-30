@@ -138,25 +138,28 @@ def test_migracion_preserva_datos_y_detecta_codigos_sin_catalogo():
     destino = ("app", "0007_catalogos")
     executor = MigrationExecutor(connection)
     hojas = executor.loader.graph.leaf_nodes()
+    suscripcion_anterior = executor.loader.project_state([anterior]).apps.get_model(
+        "app", "Subscription"
+    )
     try:
         executor.migrate([anterior])
-        modelos = executor.loader.project_state([anterior]).apps
-        historico = modelos.get_model("app", "Subscription").objects.create(
+        historico = suscripcion_anterior.objects.create(
             organizacion_id=uuid.uuid4(), **payload()
         )
         executor = MigrationExecutor(connection)
-        executor.migrate([destino])
-        actual = Subscription.objects.get(pk=historico.pk)
+        modelos_destino = executor.migrate([destino]).apps
+        suscripcion_destino = modelos_destino.get_model("app", "Subscription")
+        actual = suscripcion_destino.objects.get(pk=historico.pk)
         assert (actual.moneda, actual.categoria) == ("CLP", "otro")
         actual.nombre = "Sigue funcionando"
         actual.save()
         # SQL/actualizaciones masivas se usan aquí únicamente para simular datos legacy.
-        Subscription.objects.filter(pk=actual.pk).update(categoria="legacy")
+        suscripcion_destino.objects.filter(pk=actual.pk).update(categoria="legacy")
         MigrationExecutor(connection).migrate([anterior])
         with pytest.raises(RuntimeError, match="legacy"):
             MigrationExecutor(connection).migrate([destino])
-        modelos.get_model("app", "Subscription").objects.filter(pk=actual.pk).update(categoria="otro")
+        suscripcion_anterior.objects.filter(pk=actual.pk).update(categoria="otro")
     finally:
         # Restaurar incluso si falla una aserción en el diagnóstico.
-        modelos.get_model("app", "Subscription").objects.filter(categoria="legacy").update(categoria="otro")
+        suscripcion_anterior.objects.filter(categoria="legacy").update(categoria="otro")
         MigrationExecutor(connection).migrate(hojas)

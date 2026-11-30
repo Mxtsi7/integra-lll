@@ -44,6 +44,40 @@ def subscription_org_a(org_a: uuid.UUID) -> Subscription:
 class TestSubscriptionUpdateDeleteViews:
     """Pruebas de modificación y eliminación con aislamiento por organización."""
 
+    def test_dominio_de_uso_se_normaliza_y_puede_quitarse(
+        self, api_client, org_a, org_b, subscription_org_a
+    ):
+        url = f"/api/suscripciones/{subscription_org_a.id}/"
+        headers = {"X-Organizacion-Id": str(org_a)}
+        respuesta = api_client.patch(
+            url, {"dominio_uso": " WWW.Ejemplo.com. "}, format="json", headers=headers,
+        )
+        assert respuesta.status_code == 200
+        assert respuesta.data["dominio_uso"] == "www.ejemplo.com"
+        assert api_client.get(url, headers=headers).data["dominio_uso"] == "www.ejemplo.com"
+
+        ajena = api_client.patch(
+            url, {"dominio_uso": "otro.com"}, format="json",
+            headers={"X-Organizacion-Id": str(org_b)},
+        )
+        assert ajena.status_code == 404
+        assert api_client.patch(url, {"dominio_uso": ""}, format="json", headers=headers).status_code == 200
+        subscription_org_a.refresh_from_db()
+        assert subscription_org_a.dominio_uso == ""
+
+    @pytest.mark.parametrize("dominio", ["https://ejemplo.com", "*.ejemplo.com", "ejemplo.com/ruta", ".", "ejemplo.com:443"])
+    def test_dominio_de_uso_rechaza_hostnames_invalidos(
+        self, api_client, org_a, subscription_org_a, dominio
+    ):
+        respuesta = api_client.patch(
+            f"/api/suscripciones/{subscription_org_a.id}/",
+            {"dominio_uso": dominio},
+            format="json",
+            headers={"X-Organizacion-Id": str(org_a)},
+        )
+        assert respuesta.status_code == 400
+        assert "dominio_uso" in respuesta.data
+
     def test_patch_subscription_success(
         self, api_client: APIClient, org_a: uuid.UUID, subscription_org_a: Subscription
     ) -> None:

@@ -68,6 +68,15 @@ class SubscriptionSerializer(serializers.ModelSerializer):
             "activo",
         )
 
+    def validate_dominio_uso(self, valor):
+        dominio = valor.strip().lower().removesuffix(".")
+        etiqueta = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+        if valor and not re.fullmatch(rf"(?:{etiqueta}\.)+[a-z]{{2,63}}", dominio):
+            raise serializers.ValidationError(
+                "Ingresa un dominio exacto, por ejemplo www.ejemplo.com."
+            )
+        return dominio
+
     def get_horas_uso_mes(self, obj: Subscription) -> str:
         """Recalcula las horas de uso del mes local actual desde el histórico."""
         hoy = timezone.localdate()

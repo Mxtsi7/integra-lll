@@ -1,8 +1,10 @@
 import { configurarTokenStorage, configureAuthApi, guardarTokens, login, logout,
   obtenerAccessToken, revocarSesion, sesionDelToken } from '../../shared/src/auth';
 import { configurarApi } from '../../shared/src/api/cliente';
-import { getSuscripcion, getSuscripciones } from '../../shared/src/api/suscripciones';
+import { getSuscripciones } from '../../shared/src/api/suscripciones';
 import { crearRecolectorUso, type EstadoColaUso } from '../../shared/src/recolectores/colaUso';
+
+import { asociacionesDeCuenta, mismasAsociaciones } from './dominio.js';
 
 type Control = ReturnType<typeof crearRecolectorUso>;
 // Chrome es el único adaptador sin tipos compartidos; el núcleo mantiene sus DTO tipados.
@@ -147,6 +149,10 @@ export function crearSincronizacionNavegador(api: ApiChrome, coordinarMedicion: 
     },
     ciclo: () => serial(cicloInterno),
     mensaje(mensaje: any, controlador: any): Promise<unknown> | undefined {
+      if (mensaje.tipo === 'estado_sesion') {
+        // Los controles de privacidad deben estar disponibles mientras la API está caída o esperando.
+        return listo.then(() => ({ ok: true, conectado: !!sesion() }));
+      }
       if (mensaje.tipo === 'retirar' || mensaje.tipo === 'salir' || mensaje.tipo === 'pausar') {
         ++generacion; retirando = true;
         for (const recolector of controles.values()) recolector.detener();
@@ -197,8 +203,21 @@ export function crearSincronizacionNavegador(api: ApiChrome, coordinarMedicion: 
           await cicloInterno();
           return { ok: true };
         }
-        if (mensaje.tipo === 'estado_cuenta') return { ok: true, conectado: !!sesion(), urlBase,
-          suscripciones: sesion() ? (await getSuscripciones()).map(s => ({ id: s.id, nombre: s.nombre })) : [] };
+        if (mensaje.tipo === 'estado_cuenta') {
+          const sesionConsultada = sesion();
+          const suscripciones = sesionConsultada ? await getSuscripciones() : [];
+          if (solicitud !== generacion || sesionConsultada !== sesion()) return { ok: false, cancelado: true };
+          // Al abrir o actualizar el panel, un cambio en la lista detiene la asociación anterior.
+          const { configuracion } = await api.storage.session.get('configuracion');
+          if (configuracion?.consentimiento && !configuracion.pausado &&
+              !mismasAsociaciones(configuracion.asociaciones, asociacionesDeCuenta(suscripciones).asociaciones)) {
+            await controlador.actualizar({ estado: 'pausado' });
+            await suspender();
+          }
+          return { ok: true, conectado: !!sesionConsultada, suscripciones: suscripciones.map(
+            ({ id, nombre, dominio_uso, estado }) => ({ id, nombre, dominio_uso, estado }),
+          ) };
+        }
         if (!sesion()) throw new Error('Inicia sesión para continuar.');
         if (mensaje.tipo === 'sincronizar') { await cicloInterno(); return { ok: true }; }
         if (solicitud !== generacion || retirando) return { ok: false, cancelado: true };
@@ -207,11 +226,15 @@ export function crearSincronizacionNavegador(api: ApiChrome, coordinarMedicion: 
         const asociaciones = mensaje.tipo === 'guardar' ? autorizacion?.asociaciones : configuracion?.asociaciones;
         if (mensaje.tipo === 'guardar' && autorizacion?.id !== mensaje.intentoId) return { ok: false, cancelado: true };
         const ids = [...new Set<string>(Object.values(asociaciones ?? {}) as string[])];
-        if (!ids.length) throw new Error('Asocia al menos un dominio con una de tus suscripciones.');
+        if (!ids.length) throw new Error('Agrega un dominio en una de tus suscripciones desde la web.');
+        const { asociaciones: esperadas } = asociacionesDeCuenta(await getSuscripciones());
+        if (actual !== generacion || retirando) return { ok: false, cancelado: true };
+        if (!mismasAsociaciones(asociaciones, esperadas)) {
+          throw new Error('Las asociaciones cambiaron. Actualiza la lista y vuelve a activar el registro.');
+        }
         await controlador.actualizar({ estado: 'pausado' });
         await suspender();
         for (const id of ids) {
-          await getSuscripcion(id); // No confiar en UUID escritos en el panel.
           if (actual !== generacion || retirando) return { ok: false, cancelado: true };
           await control(id).aceptar();
           if (actual !== generacion) { await control(id).revocar(); return { ok: false, cancelado: true }; }

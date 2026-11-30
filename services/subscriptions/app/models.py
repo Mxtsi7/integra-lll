@@ -64,6 +64,8 @@ class Subscription(ReferenciasCatalogo, ModeloTenant):
         verbose_name="Nombre de la suscripción",
     )
 
+    dominio_uso = models.CharField(max_length=253, blank=True, default="")
+
     monto = models.DecimalField(
         max_digits=10,
         decimal_places=2,

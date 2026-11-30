@@ -115,6 +115,15 @@ describe("Formulario de nueva suscripción: validaciones (CH-09)", () => {
     });
   });
 
+  it("envía el dominio configurado para la extensión", async () => {
+    const { onAdd } = await montar();
+    llenarValido();
+    escribir("Dominio para medir uso (opcional)", " www.netflix.com ");
+    await guardar();
+
+    expect(onAdd).toHaveBeenCalledWith(expect.objectContaining({ dominio_uso: "www.netflix.com" }));
+  });
+
   it("en período de prueba exige la fecha de fin y la manda con estado 'prueba'", async () => {
     const { onAdd } = await montar();
     llenarValido();
