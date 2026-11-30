@@ -440,6 +440,26 @@ class TestLoInciertoNoSeInventa:
         importacion.refresh_from_db()
         assert [error["codigo"] for error in importacion.errores] == ["tipo_incierto"]
 
+    DOCUMENTOS = [
+        pytest.param("Boleta electrónica", "Monto $11.540", id="boleta"),
+        pytest.param("Boleta Electrónica - Folio 23499 - Monto $11540", "", id="folio-en-el-asunto"),
+        pytest.param("Documento tributario", "Factura 881. Total CLP 25.000", id="factura"),
+    ]
+
+    @pytest.mark.parametrize(("asunto", "texto"), DOCUMENTOS)
+    def test_la_boleta_de_un_comercio_fuera_del_catalogo_queda_para_revision(
+        self, importacion, cuenta, asunto, texto
+    ):
+        """Revisión de #254: no trae ninguna frase de S3-FE-08, pero no es
+        publicidad. Queda visible, sin clasificarse como pagada."""
+        boleta = mensaje(cuenta, remitente="Gimnasio <dte@gimnasio.example>", asunto=asunto, texto=texto)
+        resultado = guardar_pagina(importacion, pagina(boleta))
+
+        assert not CobroCandidato.objects.exists()
+        importacion.refresh_from_db()
+        assert [error["codigo"] for error in importacion.errores] == ["tipo_incierto"]
+        assert (resultado.candidatos_nuevos, resultado.errores_nuevos, resultado.descartados) == (0, 1, 0)
+
     def test_un_remitente_desconocido_con_frases_contradictorias_sigue_para_revision(self, importacion, cuenta):
         dudoso = mensaje(
             cuenta, remitente="Gimnasio <pagos@gimnasio.example>", asunto="Tu pago",

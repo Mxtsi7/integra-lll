@@ -66,6 +66,12 @@ para revisión, y ninguno era un cobro. Dejarlos ahí escondía los pocos que s�
 había que mirar. Lo que tiene frases de cobro contradictorias sigue quedando
 para revisión, venga de quien venga.
 
+La excepción es el documento de cobro: una «Boleta electrónica — Monto
+$11.540» de un gimnasio que no está en el catálogo no trae ninguna frase de
+S3-FE-08, pero no es publicidad. Si el correo dice boleta, factura o folio,
+queda como `tipo_incierto` aunque el remitente sea desconocido. Esas palabras
+no lo clasifican como pagado: solo lo mandan a revisión (revisión de #254).
+
 ── La evidencia ────────────────────────────────────────────────────────────
 Lo mínimo para encontrar el correo y entender cada dato sin volver a leerlo:
 de qué buzón y cuenta salió, su Message-ID y el `id` del proveedor, cuándo
@@ -86,6 +92,8 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import re
+import unicodedata
 from datetime import date, timedelta
 
 from django.db import transaction
@@ -318,6 +326,18 @@ def _evidencia(
     return {clave: valor for clave, valor in evidencia.items() if valor}
 
 
+#: Palabras que delatan un documento de cobro aunque no digan qué pasó con el
+#: pago. No clasifican nada: solo impiden descartar como publicidad la boleta
+#: de un comercio que no está en el catálogo (revisión de #254).
+_DOCUMENTO_DE_COBRO = re.compile(r"(?<![a-z0-9])(?:boleta|factura|folio|invoice)(?![a-z0-9])")
+
+
+def _parece_documento_de_cobro(mensaje: MensajeCorreo) -> bool:
+    texto = f"{mensaje.asunto or ''} {mensaje.texto or ''}"
+    sin_tildes = "".join(c for c in unicodedata.normalize("NFKD", texto) if not unicodedata.combining(c))
+    return _DOCUMENTO_DE_COBRO.search(sin_tildes.lower()) is not None
+
+
 def _candidato_de(mensaje: MensajeCorreo, origen: OrigenDelMensaje, *, organizacion_id: str) -> Candidato | None:
     """El candidato del mensaje, `None` si no habla de ningún cobro, o
     `_ParaRevision` si habla de uno pero algo no está confirmado."""
@@ -325,11 +345,13 @@ def _candidato_de(mensaje: MensajeCorreo, origen: OrigenDelMensaje, *, organizac
     datos = datos_de(mensaje)
     if clasificacion.incierto:
         if not clasificacion.evidencia and (
-            datos.importe.estado == AUSENTE or origen.servicio.resultado == DESCONOCIDO
+            datos.importe.estado == AUSENTE
+            or (origen.servicio.resultado == DESCONOCIDO and not _parece_documento_de_cobro(mensaje))
         ):
             # Sin una sola frase de cobro. Si además no hay monto, o el monto
-            # lo manda alguien que no es un servicio conocido, es publicidad
-            # («$4.000 de descuento»): se descarta. Ver la cabecera del módulo.
+            # lo manda alguien que no es un servicio conocido y no es una
+            # boleta ni una factura, es publicidad («$4.000 de descuento»):
+            # se descarta. Ver la cabecera del módulo.
             return None
         raise _ParaRevision(TIPO_INCIERTO, clasificacion.motivo)
     importe = _importe(datos)
