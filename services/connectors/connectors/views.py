@@ -41,7 +41,7 @@ from .serializers import (
     IniciarAutorizacionSerializer,
     SubidaArchivoSerializer,
 )
-from .tasks import procesar_importacion
+from .tasks import leer_cuenta_de_correo, procesar_importacion
 
 log = logging.getLogger(__name__)
 
@@ -434,6 +434,14 @@ class CallbackAutorizacionView(APIView):
             # `pendientes_de_revocar()` y la limpieza de #72 habría tomado
             # esa fecha como prueba de que las NUEVAS estaban revocadas.
             revocacion.registrar_credenciales_nuevas(cuenta)
+            # ── La primera lectura sale al conectar ───────────────────────
+            # Beat lee cada `CONECTORES_LECTURA_CORREO_SEGUNDOS` (15 minutos):
+            # sin esto, quien conecta su cuenta ve «Importaciones» vacío
+            # hasta la próxima pasada y piensa que no funcionó. `on_commit`
+            # por lo mismo que en la subida de archivos: el worker tiene que
+            # encontrar la cuenta ya guardada.
+            cuenta_id = str(cuenta.pk)
+            transaction.on_commit(lambda: _encolar_lectura(cuenta_id))
 
         salida = CuentaConectadaSerializer(cuenta, context={"request": request})
         return Response(salida.data, status=status.HTTP_200_OK)
@@ -510,6 +518,28 @@ class ImportacionViewSet(SoloLecturaTenantViewSet):
 # ═══════════════════════════════════════════════════════════════════
 # Subida de archivos para importar (FE-07)
 # ═══════════════════════════════════════════════════════════════════
+
+
+def _encolar_lectura(cuenta_id: str) -> None:
+    """Manda a leer la cuenta recién conectada, y no se cae si el broker no está.
+
+    Corre después del commit, cuando la cuenta ya quedó conectada: si acá se
+    lanzara una excepción, la persona vería un error por una conexión que SÍ
+    se hizo, y con el código de Google ya gastado no podría repetirla.
+
+    Una lectura que no se pudo encolar no se pierde: la cuenta queda
+    `conectada` y `programar_lecturas_de_correo` la toma en su próxima pasada.
+    Si esta lectura y la de Beat coinciden, `lectura_programada` ya resuelve
+    el turno y los candidatos no se duplican (S3-FE-17).
+    """
+    try:
+        leer_cuenta_de_correo.delay(cuenta_id)
+    except Exception:  # noqa: BLE001 - cualquier fallo del broker cae acá
+        log.exception(
+            "no se pudo encolar la primera lectura de la cuenta %s; "
+            "la toma la lectura programada",
+            cuenta_id,
+        )
 
 
 def _encolar_procesamiento(importacion_id: str) -> None:
