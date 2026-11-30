@@ -54,8 +54,23 @@ original, y la confirmación (S3-FE-15) no lo deja pasar sin resolverlo.
 Un correo que no habla de ningún cobro —sin una sola frase de S3-FE-08 y sin
 un monto— no es un candidato ni un problema: se descarta y se cuenta. El
 filtro de los lectores es amplio a propósito ("uno que sobra lo descarta
-S3-FE-08", `lectura_correo.PALABRAS_DE_COBRO`). Si trae un monto, en cambio,
-queda como `tipo_incierto`: puede ser un cobro escrito de otra forma.
+S3-FE-08", `lectura_correo.PALABRAS_DE_COBRO`). Si trae un monto y lo manda un
+servicio reconocido o ambiguo, en cambio, queda como `tipo_incierto`: puede
+ser un cobro escrito de otra forma.
+
+Un monto sin ninguna frase de cobro, de un remitente que no es un servicio
+conocido, también se descarta. En un buzón real eso es publicidad —«$4.000 de
+descuento», «gana $5.000»— y llega por decenas: en la primera lectura contra
+una cuenta de verdad (30-11-2026) fueron 49 de los 54 mensajes que quedaron
+para revisión, y ninguno era un cobro. Dejarlos ahí escondía los pocos que sí
+había que mirar. Lo que tiene frases de cobro contradictorias sigue quedando
+para revisión, venga de quien venga.
+
+La excepción es el documento de cobro: una «Boleta electrónica — Monto
+$11.540» de un gimnasio que no está en el catálogo no trae ninguna frase de
+S3-FE-08, pero no es publicidad. Si el correo dice boleta, factura o folio,
+queda como `tipo_incierto` aunque el remitente sea desconocido. Esas palabras
+no lo clasifican como pagado: solo lo mandan a revisión (revisión de #254).
 
 ── La evidencia ────────────────────────────────────────────────────────────
 Lo mínimo para encontrar el correo y entender cada dato sin volver a leerlo:
@@ -77,6 +92,8 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import re
+import unicodedata
 from datetime import date, timedelta
 
 from django.db import transaction
@@ -87,6 +104,7 @@ from .candidatos import ORIGEN_CORREO, Candidato
 from .datos_del_cobro import AMBIGUO, AUSENTE, SUPUESTO, Campo, DatosDelCobro, datos_de
 from .lectura_correo import LARGO_MAXIMO_ID_MENSAJE, MensajeCorreo, PaginaDeMensajes
 from .models import CobroCandidato, CuentaConectada, Importacion
+from .normalizacion import DESCONOCIDO
 from .origen_correo import OrigenDelMensaje, identificador_del_proveedor, origen_de
 from .tipo_de_aviso import AVISO_DE_COBRO, COBRO_REALIZADO, Clasificacion, clasificar
 
@@ -308,13 +326,32 @@ def _evidencia(
     return {clave: valor for clave, valor in evidencia.items() if valor}
 
 
+#: Palabras que delatan un documento de cobro aunque no digan qué pasó con el
+#: pago. No clasifican nada: solo impiden descartar como publicidad la boleta
+#: de un comercio que no está en el catálogo (revisión de #254).
+_DOCUMENTO_DE_COBRO = re.compile(r"(?<![a-z0-9])(?:boleta|factura|folio|invoice)(?![a-z0-9])")
+
+
+def _parece_documento_de_cobro(mensaje: MensajeCorreo) -> bool:
+    texto = f"{mensaje.asunto or ''} {mensaje.texto or ''}"
+    sin_tildes = "".join(c for c in unicodedata.normalize("NFKD", texto) if not unicodedata.combining(c))
+    return _DOCUMENTO_DE_COBRO.search(sin_tildes.lower()) is not None
+
+
 def _candidato_de(mensaje: MensajeCorreo, origen: OrigenDelMensaje, *, organizacion_id: str) -> Candidato | None:
     """El candidato del mensaje, `None` si no habla de ningún cobro, o
     `_ParaRevision` si habla de uno pero algo no está confirmado."""
     clasificacion = clasificar(mensaje)
     datos = datos_de(mensaje)
     if clasificacion.incierto:
-        if not clasificacion.evidencia and datos.importe.estado == AUSENTE:
+        if not clasificacion.evidencia and (
+            datos.importe.estado == AUSENTE
+            or (origen.servicio.resultado == DESCONOCIDO and not _parece_documento_de_cobro(mensaje))
+        ):
+            # Sin una sola frase de cobro. Si además no hay monto, o el monto
+            # lo manda alguien que no es un servicio conocido y no es una
+            # boleta ni una factura, es publicidad («$4.000 de descuento»):
+            # se descarta. Ver la cabecera del módulo.
             return None
         raise _ParaRevision(TIPO_INCIERTO, clasificacion.motivo)
     importe = _importe(datos)
