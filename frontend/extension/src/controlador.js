@@ -1,11 +1,11 @@
 import { observar, registrarError, cortarTransicion } from './observador.js';
-import { normalizarDominio, leerAsociaciones } from './dominio.js';
+import { MAX_DOMINIOS, normalizarDominio, leerAsociaciones } from './dominio.js';
 
 export function crearControlador(api) {
   let cola = Promise.resolve();
   let revision = 0;
   function validarDominios(dominios) {
-    if (!Array.isArray(dominios) || !dominios.length || dominios.length > 20 ||
+    if (!Array.isArray(dominios) || !dominios.length || dominios.length > MAX_DOMINIOS ||
         dominios.some(dominio => normalizarDominio(dominio) !== dominio)) {
       throw new Error('Configuración inválida');
     }

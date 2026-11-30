@@ -49,13 +49,17 @@ export function navegador() {
 
 export function documento() {
   const elementos = new Map();
-  return { querySelector: selector => {
-    if (!elementos.has(selector)) elementos.set(selector, {
-      value: '', checked: true, textContent: '',
-      addEventListener(tipo, oyente) { this[tipo] = oyente; },
-    });
-    return elementos.get(selector);
-  } };
+  return {
+    createElement: () => ({ textContent: '', children: [], append(...hijos) { this.children.push(...hijos); } }),
+    querySelector: selector => {
+      if (!elementos.has(selector)) elementos.set(selector, {
+        value: '', textContent: '', children: [],
+        replaceChildren(...hijos) { this.children = hijos; },
+        addEventListener(tipo, oyente) { this[tipo] = oyente; },
+      });
+      return elementos.get(selector);
+    },
+  };
 }
 
 export async function vaciarCola() {

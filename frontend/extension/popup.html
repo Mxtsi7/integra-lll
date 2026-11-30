@@ -1,39 +1,58 @@
 <!doctype html>
 <html lang="es">
-<meta charset="utf-8">
-<title>Uso consentido — Ojo al Gasto</title>
+<head>
+  <meta charset="utf-8">
+  <title>Ojo al Gasto</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
 <body>
-  <h1>Uso de tus suscripciones</h1>
-  <p>Solo dominios elegidos. Sin rutas, títulos ni contenido. Se envían intervalos y duración a tu cuenta.
-    Los pendientes se conservan al reiniciar; vuelve a iniciar sesión y autorizar para continuar.</p>
-  <form id="acceso">
-    <label>Servidor de Ojo al Gasto <input id="servidor" type="url" placeholder="https://tu-servidor/api" required></label>
-    <label>Correo <input id="correo" type="email" autocomplete="username" required></label>
-    <label>Contraseña <input id="password" type="password" autocomplete="current-password" required></label>
-    <button id="ingresar" disabled>Iniciar sesión</button>
-  </form>
-  <p id="cuenta" role="status"></p>
-  <button id="salir" hidden>Cerrar sesión</button>
-  <form id="configuracion">
-    <label>Dominios HTTPS exactos, uno por línea <textarea id="dominios" required></textarea></label>
-    <label>Dominio para asociar <select id="dominio-asociado"></select></label>
-    <label>Tu suscripción <select id="suscripcion"></select></label>
-    <button type="button" id="asociar">Asociar dominio</button>
-    <textarea id="asociaciones" hidden aria-label="Asociaciones de dominios"></textarea>
-    <p id="lista-asociaciones"></p>
-    <label><input id="consentimiento" type="checkbox" required> Acepto capturar y sincronizar el uso de estas suscripciones. Los períodos desconocidos no se consideran uso cero.</label>
-    <button id="autorizar" disabled>Autorizar dominios</button>
-  </form>
-  <button id="pausar">Pausar captura</button>
-  <button id="reanudar">Reanudar captura</button>
-  <button id="sincronizar">Sincronizar ahora</button>
-  <button id="retirar">Retirar consentimiento y descartar pendientes</button>
-  <p>Al pausar se conservan y envían los pendientes anteriores. Al retirar se detienen lectura y envíos;
-    los datos ya recibidos quedan en tu historial. Sin conexión, falta confirmar el retiro en el servidor.</p>
-  <p id="sincronizacion" role="status" aria-live="polite"></p>
-  <p id="observacion" role="status" aria-label="Estado de captura" aria-live="polite"></p>
-  <p id="estado" role="status" aria-live="polite"></p>
-  <pre id="minutos" aria-label="Minutos de esta sesión"></pre>
-  <script type="module" src="src/popup.js"></script>
+  <header>
+    <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true">
+      <rect width="40" height="40" rx="12" fill="#ff8a3d"/>
+      <path d="M7 20c3.3-5.6 7.6-8.5 13-8.5s9.7 2.9 13 8.5c-3.3 5.6-7.6 8.5-13 8.5S10.3 25.6 7 20Z"
+        fill="none" stroke="#1a0d05" stroke-width="2.4" stroke-linejoin="round"/>
+      <circle cx="20" cy="20" r="4.6" fill="#1a0d05"/>
+      <circle cx="21.6" cy="18.4" r="1.4" fill="#ffd9bf"/>
+    </svg>
+    <div><strong>Ojo al Gasto</strong><h1>Registro de uso</h1></div>
+  </header>
+
+  <main>
+    <form id="acceso" hidden>
+      <label>Correo<input id="correo" type="email" autocomplete="username" required></label>
+      <label>Contraseña<input id="password" type="password" autocomplete="current-password" required></label>
+      <button id="ingresar" class="primario" disabled>Iniciar sesión</button>
+    </form>
+    <section id="cuenta" hidden aria-labelledby="titulo-suscripciones">
+      <div class="fila">
+        <h2 id="titulo-suscripciones">Tus suscripciones</h2>
+        <button id="recargar" type="button" class="texto">Actualizar</button>
+      </div>
+      <ul id="lista-suscripciones"></ul>
+      <p id="lista-ayuda"></p>
+      <form id="configuracion" hidden>
+        <p>Al activar, aceptas medir el tiempo en los dominios indicados y guardarlo en tu cuenta.</p>
+        <button id="autorizar" class="primario" disabled>Aceptar y activar</button>
+      </form>
+      <div id="captura" class="tarjeta" hidden>
+        <p id="observacion" role="status"></p>
+        <p id="minutos" aria-label="Tiempo de esta sesión"></p>
+        <div class="fila">
+          <button id="pausar" type="button">Pausar</button>
+          <button id="reanudar" type="button" hidden>Reanudar</button>
+          <button id="sincronizar" type="button">Sincronizar</button>
+        </div>
+        <p id="sincronizacion" role="status"></p>
+      </div>
+      <details>
+        <summary>Administrar registro</summary>
+        <button id="retirar" type="button" class="texto">Retirar consentimiento y descartar pendientes</button>
+        <button id="salir" type="button" class="texto">Cerrar sesión</button>
+      </details>
+    </section>
+    <button id="reintentar" type="button" class="texto" hidden>Volver a cargar</button>
+    <p id="estado" role="status" aria-live="polite"></p>
+  </main>
+  <script type="module" src="dist/popup.js"></script>
 </body>
 </html>

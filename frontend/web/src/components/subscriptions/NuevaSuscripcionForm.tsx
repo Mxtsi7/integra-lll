@@ -18,6 +18,7 @@ import styles from "./SusForm.module.css";
 
 export interface NuevaSuscripcionFormData {
   nombre: string;
+  dominioUso: string;
   monto: string;
   moneda: Moneda;
   frecuencia: Frecuencia;
@@ -57,6 +58,7 @@ interface NuevaSuscripcionFormProps {
 
 const EMPTY_FORM = (): NuevaSuscripcionFormData => ({
   nombre: "",
+  dominioUso: "",
   monto: "",
   moneda: "",
   frecuencia: "" as Frecuencia,
@@ -86,6 +88,7 @@ function formularioInicial(
 // id de cada control: para llevar el foco al primer campo con error.
 const ID_CAMPO: Record<CampoSuscripcion, string> = {
   nombre: "sus-nombre",
+  dominioUso: "sus-dominio-uso",
   monto: "sus-monto",
   moneda: "sus-moneda",
   frecuencia: "sus-frecuencia",
@@ -98,6 +101,7 @@ const ORDEN_CAMPOS = Object.keys(ID_CAMPO) as CampoSuscripcion[];
 // Campo de la API → campo del formulario, para los errores del backend.
 const CAMPO_DESDE_API: Record<string, CampoSuscripcion> = {
   nombre: "nombre",
+  dominio_uso: "dominioUso",
   monto: "monto",
   moneda: "moneda",
   frecuencia: "frecuencia",
@@ -109,6 +113,7 @@ const CAMPO_DESDE_API: Record<string, CampoSuscripcion> = {
 // Campo del formulario → campo cuyo error se borra al editarlo.
 const CAMPO_DEL_ERROR: Record<keyof NuevaSuscripcionFormData, CampoSuscripcion> = {
   nombre: "nombre",
+  dominioUso: "dominioUso",
   monto: "monto",
   moneda: "moneda",
   frecuencia: "frecuencia",
@@ -244,6 +249,7 @@ export function NuevaSuscripcionForm({
 
     const exito = await onAdd?.({
       nombre: formData.nombre.trim(),
+      ...(formData.dominioUso.trim() ? { dominio_uso: formData.dominioUso.trim() } : {}),
       monto: monto.valor,
       moneda: formData.moneda,
       frecuencia: formData.frecuencia,
@@ -284,6 +290,15 @@ export function NuevaSuscripcionForm({
           error={errores.nombre}
           autoFocus
           required
+        />
+
+        <CampoTexto
+          id={ID_CAMPO.dominioUso}
+          etiqueta="Dominio para medir uso (opcional)"
+          placeholder="www.ejemplo.com"
+          value={formData.dominioUso}
+          onChange={(evento) => handleChange("dominioUso", evento.target.value)}
+          error={errores.dominioUso}
         />
 
         <div className={styles.filaDoble}>

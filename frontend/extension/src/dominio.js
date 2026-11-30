@@ -28,3 +28,29 @@ export function leerAsociaciones(texto, dominios) {
   }
   return asociaciones;
 }
+
+export const MAX_DOMINIOS = 20;
+
+/** @param {{id: string, dominio_uso?: string, estado?: string}[]} suscripciones */
+export function asociacionesDeCuenta(suscripciones) {
+  const candidatos = suscripciones.filter(suscripcion =>
+    suscripcion.estado !== 'cancelado' && suscripcion.dominio_uso &&
+    normalizarDominio(suscripcion.dominio_uso) === suscripcion.dominio_uso);
+  const frecuencia = new Map();
+  for (const { dominio_uso } of candidatos) {
+    frecuencia.set(dominio_uso, (frecuencia.get(dominio_uso) ?? 0) + 1);
+  }
+  const elegibles = candidatos.filter(({ dominio_uso }) => frecuencia.get(dominio_uso) === 1)
+    .sort((primera, segunda) => primera.dominio_uso < segunda.dominio_uso ? -1 : 1);
+  return {
+    asociaciones: Object.fromEntries(elegibles.slice(0, MAX_DOMINIOS)
+      .map(({ id, dominio_uso }) => [dominio_uso, id])),
+    fueraDeLimite: new Set(elegibles.slice(MAX_DOMINIOS).map(({ dominio_uso }) => dominio_uso)),
+  };
+}
+
+export function mismasAsociaciones(asociaciones, esperadas) {
+  const registros = Object.entries(asociaciones ?? {});
+  return registros.length === Object.keys(esperadas).length &&
+    registros.every(([dominio, id]) => esperadas[dominio] === id);
+}
