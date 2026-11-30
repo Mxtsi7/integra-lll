@@ -70,19 +70,19 @@ export interface ConsultaCandidatos {
 
 /**
  * GET /api/candidatos/ (S3-FE-14), los de la organización. Una página que no
- * existe responde 404, como cualquier paginador de DRF.
+ * existe responde 404, como cualquier paginador de DRF. Con `signal` la petición
+ * se puede cancelar.
  */
-export async function getCandidatos({
-  origen,
-  estado,
-  importacion,
-  pagina = 1,
-}: ConsultaCandidatos = {}): Promise<Paginado<CandidatoDetectado>> {
+export async function getCandidatos(
+  { origen, estado, importacion, pagina = 1 }: ConsultaCandidatos = {},
+  { signal }: { signal?: AbortSignal } = {},
+): Promise<Paginado<CandidatoDetectado>> {
   const consulta = new URLSearchParams({ page: String(pagina), page_size: String(TAMANO_PAGINA_CANDIDATOS) });
   if (origen) consulta.set('origen', origen);
   if (estado) consulta.set('estado', estado);
   if (importacion) consulta.set('importacion', importacion);
-  return await pedir(`/candidatos/?${consulta.toString()}`);
+  const ruta = `/candidatos/?${consulta.toString()}`;
+  return await (signal ? pedir<Paginado<CandidatoDetectado>>(ruta, { signal }) : pedir<Paginado<CandidatoDetectado>>(ruta));
 }
 
 /**

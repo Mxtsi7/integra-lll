@@ -37,6 +37,12 @@ describe('candidatos (S3-CH-04, S3-FE-14)', () => {
     );
   });
 
+  it('con una señal, la petición se puede cancelar', async () => {
+    const { signal } = new AbortController();
+    await getCandidatos({}, { signal });
+    expect(pedir).toHaveBeenCalledWith(`/candidatos/?page=1&page_size=${TAMANO_PAGINA_CANDIDATOS}`, { signal });
+  });
+
   it('devuelve la página tal cual la mandó el servidor', async () => {
     const pagina = { count: 1, next: null, previous: null, results: [{ id: 'c-1' }] };
     vi.mocked(pedir).mockResolvedValue(pagina);

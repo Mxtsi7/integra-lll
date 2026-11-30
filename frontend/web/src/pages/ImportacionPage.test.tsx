@@ -146,7 +146,7 @@ describe("Progreso de una importación (CH-27)", () => {
     await montar();
     expect(screen.getByText("Análisis completado")).toBeInTheDocument();
     expect(screen.getByText(/Encontramos 4 cobros posibles/)).toBeInTheDocument();
-    expect(screen.getByText(/Todavía no se creó ni cambió ninguna suscripción/)).toBeInTheDocument();
+    expect(screen.getByText(/Nada se registra en tus suscripciones hasta que confirmes un cobro/)).toBeInTheDocument();
     expect(screen.queryByText(/import(ó|aron|ada con éxito)|exitos/i)).not.toBeInTheDocument();
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
     // La revisión está en la misma página, en «Cobros encontrados»: ya no hay un botón que no lleva a ninguna parte.
@@ -267,7 +267,7 @@ describe("Progreso de una importación (CH-27)", () => {
 
       await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
       expect(screen.getByText("El análisis terminó.")).toBeInTheDocument();
-      expect(screen.getByText(/Todavía no se creó ni cambió ninguna suscripción/)).toBeInTheDocument();
+      expect(screen.getByText(/Nada se registra en tus suscripciones hasta que confirmes un cobro/)).toBeInTheDocument();
       expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
 
       // No se consulta indefinidamente: se detiene al llegar a completada
@@ -498,7 +498,7 @@ describe("Cobros encontrados y problemas de un archivo (S3-CH-06)", () => {
       expect(confirmarMock).toHaveBeenCalledWith("c-1");
       expect(rechazarMock).not.toHaveBeenCalled();
       expect(screen.getByLabelText("Resultado de la confirmación")).toHaveTextContent(
-        "Confirmaste 1 cobro. Las órdenes se envían a Suscripciones; revisa ahí la suscripción y el cobro.",
+        "Confirmaste 1 cobro. Las órdenes se envían a Suscripciones; el estado de cada cobro se actualiza en la lista.",
       );
       // Lo que se ve después es lo que guardó el servidor, de esta misma importación.
       expect(candidatosMock).toHaveBeenCalledTimes(2);

@@ -21,6 +21,15 @@ la línea de comandos ni la pantalla:
       | python k8s/satelite.py secreto --nucleo NUCLEO --claves RABBITMQ_URL \\
       | kubectl apply -n SATELITE -f -
 
+3. **Los CronJobs conservan su estado.** Cada uno llega suspendido la primera
+   vez (`suspend: true` en su manifiesto), y alguien lo habilita a mano cuando
+   corresponde. Volver a aplicar el manifiesto tal cual lo suspendía de nuevo:
+   el 29-11-2026 un despliegue dejó sin correos de alertas y sin purga a dos
+   CronJobs que estaban activos. `cronjobs` lista los CronJobs de los
+   manifiestos y `suspension` deja en `suspend: false` los que ya estaban
+   activos en el satélite. Los dos trabajan sobre el archivo de manifiestos ya
+   armado, que no tiene secretos.
+
 Solo usa la biblioteca estándar.
 """
 import argparse
@@ -123,14 +132,98 @@ def secreto_para_satelite(secreto, nucleo, claves):
             "type": secreto.get("type", "Opaque"), "data": datos}
 
 
+# ── El estado de los CronJobs ────────────────────────────────────────────────
+# Los manifiestos son nuestros y tienen una forma fija: documentos separados
+# por `---`, `kind:` y `metadata:` en la columna 0, el nombre con dos espacios
+# debajo de `metadata:` y `suspend:` con dos espacios debajo de `spec:`. Se
+# leen con expresiones regulares para no depender de PyYAML en el PC que
+# despliega. Si un CronJob no tiene exactamente UNA línea `  suspend:`, se
+# rechaza: mejor abortar que dejar pasar en silencio el estado equivocado.
+
+_SEPARADOR = re.compile(r"^---[ \t]*\r?$", re.M)
+_ES_CRONJOB = re.compile(r"^kind:[ \t]*CronJob[ \t]*\r?$", re.M)
+_NOMBRE = re.compile(r"^metadata:[ \t]*\r?\n(?:[ \t]+.*\n)*?[ \t]{2}name:[ \t]*([a-z0-9]([-a-z0-9]*[a-z0-9])?)[ \t]*\r?$", re.M)
+_SUSPEND = re.compile(r"^(  suspend:[ \t]*)(true|false)([ \t]*\r?)$", re.M)
+
+
+def _documentos(texto):
+    """Los documentos del archivo, con sus separadores, para volver a unirlos igual."""
+    partes, inicio = [], 0
+    for separador in _SEPARADOR.finditer(texto):
+        partes.append(texto[inicio:separador.start()])
+        partes.append(separador.group(0))
+        inicio = separador.end()
+    partes.append(texto[inicio:])
+    return partes
+
+
+def _cronjob(documento):
+    """El nombre del CronJob que define el documento, o None si no es uno."""
+    if not _ES_CRONJOB.search(documento):
+        return None
+    nombre = _NOMBRE.search(documento)
+    if not nombre:
+        raise Rechazo("Un CronJob de los manifiestos no trae metadata.name")
+    if len(_SUSPEND.findall(documento)) != 1:
+        raise Rechazo(f"El CronJob {nombre.group(1)} tiene que tener exactamente una línea 'suspend:' en spec")
+    return nombre.group(1)
+
+
+def cronjobs_de(texto):
+    """Los nombres de los CronJobs que definen los manifiestos, en orden."""
+    return [nombre for nombre in map(_cronjob, _documentos(texto)) if nombre]
+
+
+def conservar_activos(texto, activos):
+    """Los manifiestos con `suspend: false` en los CronJobs que ya estaban activos.
+
+    Un CronJob que no está en `activos` queda como dice su manifiesto: si es
+    nuevo, llega suspendido; si estaba suspendido, sigue así. Nombrar uno que
+    no está en los manifiestos es un error de quien llama, y se rechaza.
+    """
+    activos = set(activos)
+    desconocidos = activos - set(cronjobs_de(texto))
+    if desconocidos:
+        raise Rechazo(f"No están en los manifiestos: {', '.join(sorted(desconocidos))}")
+    partes = []
+    for documento in _documentos(texto):
+        if _cronjob(documento) in activos:
+            documento = _SUSPEND.sub(lambda m: f"{m.group(1)}false{m.group(3)}", documento)
+        partes.append(documento)
+    return "".join(partes)
+
+
+def _cronjobs_en_archivo(opciones):
+    with open(opciones.archivo, encoding="utf-8", newline="") as archivo:
+        texto = archivo.read()
+    if opciones.tipo == "cronjobs":
+        sys.stdout.write("".join(f"{nombre}\n" for nombre in cronjobs_de(texto)))
+        return
+    nuevo = conservar_activos(texto, [n for n in opciones.activos.split(",") if n])
+    with open(opciones.archivo, "w", encoding="utf-8", newline="") as archivo:
+        archivo.write(nuevo)
+
+
 def main(argv=None):
     analizador = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    analizador.add_argument("tipo", choices=["configmap", "secreto"])
-    analizador.add_argument("--nucleo", required=True)
+    analizador.add_argument("tipo", choices=["configmap", "secreto", "cronjobs", "suspension"])
+    analizador.add_argument("--nucleo")
     analizador.add_argument("--satelite")
     analizador.add_argument("--servicio")
     analizador.add_argument("--claves", default="")
+    analizador.add_argument("--archivo", help="cronjobs y suspension: el archivo de manifiestos armado")
+    analizador.add_argument("--activos", default="", help="suspension: los CronJobs que ya estaban activos")
     opciones = analizador.parse_args(argv)
+    if opciones.tipo in ("cronjobs", "suspension"):
+        if not opciones.archivo:
+            sys.exit(f"{opciones.tipo} requiere --archivo")
+        try:
+            _cronjobs_en_archivo(opciones)
+        except (Rechazo, OSError) as error:
+            sys.exit(f"No se conserva el estado de los CronJobs: {error}")
+        return
+    if not opciones.nucleo:
+        sys.exit("configmap y secreto requieren --nucleo")
     try:
         objeto = json.load(sys.stdin)
         if opciones.tipo == "configmap":
