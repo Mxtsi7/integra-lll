@@ -22,9 +22,11 @@ export interface CuentasConectadasPageProps {
   cargarCuentas?: () => Promise<CuentaConectada[]>;
   /**
    * El bloque para conectar. Si es una función, recibe los proveedores que ya
-   * tienen una cuenta vinculada, para no ofrecer conectar otra del mismo.
+   * tienen una cuenta vinculada, para no ofrecer conectar otra del mismo, y si
+   * el listado ya cargó: mientras carga o si falló no se sabe qué cuentas hay,
+   * y el bloque no debe dejar conectar nada.
    */
-  accionConectar?: ReactNode | ((yaConectados: ProveedorCorreo[]) => ReactNode);
+  accionConectar?: ReactNode | ((yaConectados: ProveedorCorreo[], listadoListo: boolean) => ReactNode);
   onDesconectar?: (id: string) => Promise<CuentaConectada>;
   onReautorizar?: (proveedor: ProveedorCorreo) => Promise<string>;
   redirigir?: (url: string) => void;
@@ -206,7 +208,10 @@ export function CuentasConectadasPage({
   }
 
   // Una cuenta desconectada ya no ocupa su proveedor: se puede conectar otra.
-  // Mientras el listado carga o falla no se bloquea nada: no se sabe qué hay.
+  // Mientras el listado carga o si falló no se sabe qué cuentas hay, así que
+  // el bloque de conectar espera (revisión de #253): con el GET lento o caído
+  // se podía iniciar OAuth para un proveedor que ya tenía cuenta.
+  const listadoListo = estado.tipo !== 'cargando' && estado.tipo !== 'error';
   const yaConectados: ProveedorCorreo[] =
     estado.tipo === 'listo'
       ? PROVEEDORES_DE_CORREO.filter((proveedor) =>
@@ -226,7 +231,7 @@ export function CuentasConectadasPage({
           icono={<Plug size={19} aria-hidden="true" />}
           tinte="turquesa"
         >
-          {(typeof accionConectar === 'function' ? accionConectar(yaConectados) : accionConectar) ?? (
+          {(typeof accionConectar === 'function' ? accionConectar(yaConectados, listadoListo) : accionConectar) ?? (
             <p className={styles.mensaje}>La conexión con Gmail y Outlook todavía no está disponible.</p>
           )}
         </Seccion>

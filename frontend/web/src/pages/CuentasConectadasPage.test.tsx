@@ -4,7 +4,8 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import type { ReactElement } from "react";
 import { StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ErrorDeApi, type CuentaConectada } from "@ojoalgasto/shared";
+import { ErrorDeApi, type CuentaConectada, type ProveedorCorreo } from "@ojoalgasto/shared";
+import { ConectarCorreo, type ConectarCorreoProps } from "../components/Cuentas/ConectarCorreo";
 import { ToastProvider } from "../context/ToastContext";
 import { CuentasConectadasPage, type CuentasConectadasPageProps } from "./CuentasConectadasPage";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -86,17 +87,60 @@ describe("Cuentas conectadas (CH-23)", () => {
     expect(recibidos.at(-1)).toEqual(["gmail"]);
   });
 
-  it("mientras el listado carga no bloquea ningún proveedor", async () => {
-    const recibidos: string[][] = [];
+  // ── Con el formulario real (revisión de #253) ─────────────────────
+  const URL_MICROSOFT = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=x";
+  const conFormulario = (onIniciar: ConectarCorreoProps["onIniciar"], redirigir = vi.fn()) =>
+    (yaConectados: ProveedorCorreo[], listadoListo: boolean) => (
+      <ConectarCorreo onIniciar={onIniciar} redirigir={redirigir} yaConectados={yaConectados} disponible={listadoListo} />
+    );
+  const casilla = (nombre: RegExp) => screen.queryByRole("checkbox", { name: nombre }) as HTMLInputElement | null;
+  const boton = (nombre: RegExp) => screen.getByRole("button", { name: nombre }) as HTMLButtonElement;
+
+  it("mientras el listado carga no deja iniciar ninguna conexión", async () => {
+    const onIniciar = vi.fn();
+    await montar({ cargarCuentas: () => new Promise(() => {}), accionConectar: conFormulario(onIniciar) });
+
+    expect(casilla(/Gmail/)!.disabled).toBe(true);
+    expect(casilla(/Outlook/)!.disabled).toBe(true);
+    fireEvent.click(casilla(/Gmail/)!);
+    fireEvent.click(boton(/Conectar Gmail/));
+    expect(boton(/Conectar Gmail/).disabled).toBe(true);
+    expect(onIniciar).not.toHaveBeenCalled();
+  });
+
+  it("si el listado falla tampoco deja conectar, y el reintento sigue a la vista", async () => {
+    const onIniciar = vi.fn();
     await montar({
-      cargarCuentas: () => new Promise(() => {}),
-      accionConectar: (yaConectados) => {
-        recibidos.push(yaConectados);
-        return <p>bloque de conectar</p>;
-      },
+      cargarCuentas: () => Promise.reject(new Error("caído")),
+      accionConectar: conFormulario(onIniciar),
     });
 
-    expect(recibidos.at(-1)).toEqual([]);
+    expect(casilla(/Gmail/)!.disabled).toBe(true);
+    fireEvent.click(boton(/Conectar Gmail/));
+    fireEvent.click(boton(/Conectar Outlook/));
+    expect(onIniciar).not.toHaveBeenCalled();
+    expect(within(seccionCuentas()).getByRole("button", { name: /intentar/i })).toBeInTheDocument();
+  });
+
+  it("al cargar con solo Gmail conectado, Outlook se habilita y Gmail queda bloqueado", async () => {
+    const onIniciar = vi.fn().mockResolvedValue(URL_MICROSOFT);
+    const redirigir = vi.fn();
+    await montar({
+      cargarCuentas: async () => [cuenta({ id: "c-1", proveedor: "gmail", estado: "conectada" })],
+      accionConectar: conFormulario(onIniciar, redirigir),
+    });
+
+    expect(casilla(/Gmail/)).toBeNull();
+    expect(boton(/Conectar Gmail/).disabled).toBe(true);
+    expect(casilla(/Outlook/)!.disabled).toBe(false);
+    fireEvent.click(casilla(/Outlook/)!);
+    await act(async () => {
+      fireEvent.click(boton(/Conectar Outlook/));
+    });
+
+    expect(onIniciar).toHaveBeenCalledTimes(1);
+    expect(onIniciar.mock.calls[0][0]).toBe("outlook");
+    expect(redirigir).toHaveBeenCalledWith(URL_MICROSOFT);
   });
 
   it("lleva a las importaciones, donde se ve cómo va cada una (CH-27)", async () => {

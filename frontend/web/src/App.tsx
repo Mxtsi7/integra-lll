@@ -131,8 +131,12 @@ export function App() {
                 element={
                   <CuentasConectadasPage
                     cargarCuentas={getCuentasConectadas}
-                    accionConectar={(yaConectados) => (
-                      <ConectarCorreo onIniciar={iniciarFlujoCorreo} yaConectados={yaConectados} />
+                    accionConectar={(yaConectados, listadoListo) => (
+                      <ConectarCorreo
+                        onIniciar={iniciarFlujoCorreo}
+                        yaConectados={yaConectados}
+                        disponible={listadoListo}
+                      />
                     )}
                     onDesconectar={desconectarCuenta}
                     onReautorizar={iniciarFlujoCorreo}

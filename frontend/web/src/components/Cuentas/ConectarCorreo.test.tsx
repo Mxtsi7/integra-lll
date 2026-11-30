@@ -30,6 +30,21 @@ describe('ConectarCorreo', () => {
     expect((screen.getByRole('button', { name: /Conectar Outlook/ }) as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it('si mientras se pide la URL se sabe que el proveedor ya tiene cuenta, no redirige', async () => {
+    const redirigir = vi.fn();
+    let responder: (url: string) => void = () => {};
+    const onIniciar = () => new Promise<string>((resolve) => { responder = resolve; });
+    const { rerender } = render(<ConectarCorreo onIniciar={onIniciar} redirigir={redirigir} />);
+    fireEvent.click(screen.getByRole('checkbox', { name: /Gmail/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Conectar Gmail/ }));
+
+    rerender(<ConectarCorreo onIniciar={onIniciar} redirigir={redirigir} yaConectados={['gmail']} />);
+    responder(URL_GOOGLE);
+
+    await waitFor(() => expect(screen.getByRole('button', { name: /Conectar Gmail/ })).toBeTruthy());
+    expect(redirigir).not.toHaveBeenCalled();
+  });
+
   it('pide la URL del proveedor elegido y redirige', async () => {
     const onIniciar = vi.fn().mockResolvedValue(URL_GOOGLE);
     const redirigir = vi.fn();
