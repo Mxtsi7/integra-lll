@@ -8,7 +8,7 @@ export function asociacionesDeCuenta(suscripciones: readonly {
   id: string;
   dominio_uso?: string;
   estado?: string;
-}[]): Record<string, string>;
+}[]): { asociaciones: Record<string, string>; fueraDeLimite: Set<string> };
 
 export function mismasAsociaciones(
   asociaciones: Record<string, string> | null | undefined,

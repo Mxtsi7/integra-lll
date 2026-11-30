@@ -6,11 +6,11 @@
 4. Abre el popup e inicia sesión. La lista trae los nombres y dominios de tu cuenta. Pulsa **Aceptar y activar** para autorizar los dominios elegibles en Chrome.
 5. Mantén abierto un dominio autorizado, interactúa con él durante unos dos minutos y pulsa **Sincronizar**. Revisa el último envío y el historial de la suscripción en la web.
 
-Se usa el hostname HTTPS exacto, incluido `www` cuando corresponda. Si un dominio está repetido entre suscripciones vigentes se excluye hasta resolver la asociación. Las suscripciones canceladas o sin dominio siguen en la lista, sin captura. Se habilitan hasta 20 dominios por autorización. Tras editar los dominios en la web, pulsa **Actualizar** en la extensión y autoriza la lista nueva.
+Se usa el hostname HTTPS exacto, incluido `www` cuando corresponda. Si un dominio está repetido entre suscripciones vigentes se excluye hasta resolver la asociación. Las suscripciones canceladas o sin dominio siguen en la lista, sin captura. Se habilitan hasta 20 dominios elegibles por orden alfabético. Los cambios de dominio y las cancelaciones en la web se comprueban al abrir el panel o pulsar **Actualizar**. Si cambian las asociaciones autorizadas, el registro se pausa hasta autorizar la lista nueva.
 
 El build apunta por defecto al despliegue de Ojo al Gasto en Censei. Para otro gateway, define `OJOALGASTO_EXTENSION_API` antes de compilar, con una URL HTTPS terminada en `/api`. El backend debe tener aplicada la migración `0023_dominio_uso`.
 
-El menú **Administrar registro** permite retirar el consentimiento o cerrar sesión. Tras reiniciar Chrome debes iniciar sesión y volver a autorizar. [Política de cola, privacidad y sincronización](../../docs/recolectores-sincronizacion.md).
+Puedes pausar la captura, retirar el consentimiento o cerrar sesión aunque la lista de suscripciones no cargue. El menú **Administrar registro** contiene las dos últimas acciones. Tras reiniciar Chrome debes iniciar sesión y volver a autorizar. [Política de cola, privacidad y sincronización](../../docs/recolectores-sincronizacion.md).
 
 Las siguientes secciones son un registro histórico del desarrollo.
 

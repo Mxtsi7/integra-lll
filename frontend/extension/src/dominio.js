@@ -40,10 +40,13 @@ export function asociacionesDeCuenta(suscripciones) {
   for (const { dominio_uso } of candidatos) {
     frecuencia.set(dominio_uso, (frecuencia.get(dominio_uso) ?? 0) + 1);
   }
-  return Object.fromEntries(candidatos
-    .filter(({ dominio_uso }) => frecuencia.get(dominio_uso) === 1)
-    .slice(0, MAX_DOMINIOS)
-    .map(({ id, dominio_uso }) => [dominio_uso, id]));
+  const elegibles = candidatos.filter(({ dominio_uso }) => frecuencia.get(dominio_uso) === 1)
+    .sort((primera, segunda) => primera.dominio_uso < segunda.dominio_uso ? -1 : 1);
+  return {
+    asociaciones: Object.fromEntries(elegibles.slice(0, MAX_DOMINIOS)
+      .map(({ id, dominio_uso }) => [dominio_uso, id])),
+    fueraDeLimite: new Set(elegibles.slice(MAX_DOMINIOS).map(({ dominio_uso }) => dominio_uso)),
+  };
 }
 
 export function mismasAsociaciones(asociaciones, esperadas) {

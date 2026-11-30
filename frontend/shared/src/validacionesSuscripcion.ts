@@ -71,7 +71,7 @@ export type DatosSuscripcion = {
 };
 
 export type CampoSuscripcion =
-  | "dominioUso"
+  | 'dominioUso'
   | 'nombre'
   | 'monto'
   | 'moneda'

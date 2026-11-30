@@ -25,8 +25,11 @@ async function cargar() {
   globalThis.__URL_API_EXTENSION__ = 'https://gateway.test/api';
   cuentaCon(['example.com']);
   const enviar = prueba.api.runtime.sendMessage;
-  prueba.api.runtime.sendMessage = mensaje => mensaje.tipo === 'estado_cuenta' ?
-    Promise.resolve({ ok: true, conectado: true, suscripciones }) : enviar(mensaje);
+  prueba.api.runtime.sendMessage = mensaje => {
+    if (mensaje.tipo === 'estado_sesion') return Promise.resolve({ ok: true, conectado: true });
+    if (mensaje.tipo === 'estado_cuenta') return Promise.resolve({ ok: true, conectado: true, suscripciones });
+    return enviar(mensaje);
+  };
   globalThis.document = documento();
   await import(`../src/background.js?caso=${carga++}`);
   await import(`../src/popup.js?caso=${carga++}`);
@@ -664,4 +667,54 @@ test('carga nombres y dominios de la cuenta sin activar suscripciones ambiguas o
   await enviarAutorizacion();
   assert.deepEqual(almacen.configuracion.asociaciones, { 'example.com': idSuscripcion });
   assert.deepEqual([...permisos], ['https://example.com/*']);
+});
+
+
+test('con sesión activa y catálogo sin conexión se puede pausar y retirar el consentimiento', async () => {
+  const { api, almacen } = await cargar();
+  await aceptar();
+  await vaciarCola();
+  assert.equal(almacen.configuracion.consentimiento, true);
+
+  const enviar = api.runtime.sendMessage;
+  const controles = [];
+  api.runtime.sendMessage = async mensaje => {
+    if (mensaje.tipo === 'estado_cuenta') return { ok: false, error: 'Sin conexión.' };
+    if (mensaje.tipo === 'pausar' || mensaje.tipo === 'retirar') controles.push(mensaje.tipo);
+    if (mensaje.tipo === 'pausar') {
+      await api.storage.session.set({ configuracion: { ...almacen.configuracion, pausado: true } });
+      return { ok: true };
+    }
+    return enviar(mensaje);
+  };
+
+  await abrirPanel();
+  assert.equal(document.querySelector('#cuenta').hidden, false);
+  assert.equal(document.querySelector('#captura').hidden, false);
+  assert.equal(document.querySelector('#pausar').hidden, false);
+  assert.equal(document.querySelector('#reanudar').hidden, true);
+  assert.notEqual(document.querySelector('#salir').hidden, true);
+  assert.match(document.querySelector('#lista-ayuda').textContent, /Sin conexión/);
+
+  await document.querySelector('#pausar').click();
+  assert.equal(almacen.configuracion.pausado, true);
+  assert.equal(document.querySelector('#cuenta').hidden, false);
+  await retirar();
+  assert.equal(almacen.configuracion, undefined);
+  assert.deepEqual(controles, ['pausar', 'retirar']);
+});
+
+test('identifica en el panel cuáles dominios quedan fuera del límite', async () => {
+  const { almacen } = await cargar();
+  suscripciones = Array.from({ length: 21 }, (_, indice) => ({
+    id: crypto.randomUUID(), nombre: 'Servicio ' + indice, dominio_uso: `ejemplo-${String(20 - indice).padStart(2, '0')}.com`,
+  }));
+  await document.querySelector('#recargar').click();
+
+  const filas = document.querySelector('#lista-suscripciones').children;
+  assert.match(filas[0].children[1].textContent, /ejemplo-20\.com · Fuera del límite/);
+  assert.match(document.querySelector('#lista-ayuda').textContent, /orden alfabético/);
+  await enviarAutorizacion();
+  assert.deepEqual(almacen.configuracion.dominios,
+    suscripciones.slice(1).reverse().map(suscripcion => suscripcion.dominio_uso));
 });

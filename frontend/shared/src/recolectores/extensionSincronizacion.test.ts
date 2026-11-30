@@ -58,6 +58,9 @@ it('conecta login, consentimiento, ventana corregible y reintento durable tras r
   const primero = crearSincronizacionNavegador(api);
   await primero.mensaje({ tipo: 'preparar_conexion', urlBase: 'https://gateway.test/api' }, controlador);
   await primero.mensaje({ tipo: 'login', urlBase: 'https://gateway.test/api', correo: 'cuenta@example.com', password: 'clave-simulada' }, controlador);
+  const consultasAntes = fetcher.mock.calls.length;
+  expect(await primero.mensaje({ tipo: 'estado_sesion' }, controlador)).toEqual({ ok: true, conectado: true });
+  expect(fetcher).toHaveBeenCalledTimes(consultasAntes);
   sesion.datos.autorizacion = { id: 'intento', asociaciones: { 'example.com': id } };
   const antigua = primero.mensaje({ tipo: 'guardar', intentoId: 'intento', configuracion: { consentimiento: true } }, controlador);
   const retirada = primero.mensaje({ tipo: 'retirar' }, controlador);

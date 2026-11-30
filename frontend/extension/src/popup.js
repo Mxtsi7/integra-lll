@@ -1,4 +1,4 @@
-import { asociacionesDeCuenta, mismasAsociaciones } from './dominio.js';
+import { asociacionesDeCuenta, MAX_DOMINIOS, mismasAsociaciones } from './dominio.js';
 import { resumirMinutos } from './medicion.js';
 
 const elemento = selector => document.querySelector(selector);
@@ -21,6 +21,8 @@ let preparacion;
 let configuracion;
 let suscripciones = [];
 let asociaciones = {};
+let fueraDeLimite = new Set();
+let listaCargada = false;
 let conectado = false;
 let sincronizacion = [];
 
@@ -48,16 +50,20 @@ function mostrarSincronizacion(valores = []) {
 
 function mostrarControles() {
   const autorizado = configuracion?.consentimiento;
-  const vigente = autorizado && mismasAsociaciones(configuracion.asociaciones, asociaciones);
-  elemento('#configuracion').hidden = !conectado || !Object.keys(asociaciones).length || !!vigente;
+  const vigente = autorizado && listaCargada && mismasAsociaciones(configuracion.asociaciones, asociaciones);
+  elemento('#configuracion').hidden = !conectado || !listaCargada || !Object.keys(asociaciones).length || !!vigente;
   elemento('#captura').hidden = !autorizado;
-  elemento('#pausar').hidden = !!configuracion?.pausado || !vigente;
+  elemento('#pausar').hidden = !autorizado || !!configuracion.pausado;
   elemento('#reanudar').hidden = !configuracion?.pausado || !vigente;
 }
 
-function mostrarCuenta() {
+function mostrarSesion() {
   elemento('#acceso').hidden = conectado;
   elemento('#cuenta').hidden = !conectado;
+  mostrarControles();
+}
+
+function mostrarCuenta() {
   elemento('#lista-suscripciones').replaceChildren(...suscripciones.map(suscripcion => {
     const fila = document.createElement('li');
     const nombre = document.createElement('strong');
@@ -66,14 +72,18 @@ function mostrarCuenta() {
     const host = suscripcion.dominio_uso;
     const habilitada = asociaciones[host] === suscripcion.id;
     dominio.textContent = suscripcion.estado === 'cancelado' ? 'Cancelada' :
-      !host ? 'Sin dominio configurado' : habilitada ? host : host + ' · No disponible';
+      !host ? 'Sin dominio configurado' : habilitada ? host :
+        host + (fueraDeLimite.has(host) ? ' · Fuera del límite' : ' · No disponible');
     fila.append(nombre, dominio);
     return fila;
   }));
   const incompletas = suscripciones.some(suscripcion => suscripcion.estado !== 'cancelado' &&
-    asociaciones[suscripcion.dominio_uso] !== suscripcion.id);
-  elemento('#lista-ayuda').textContent = !suscripciones.length ? 'Agrega una suscripción desde Ojo al Gasto.' :
-    incompletas ? 'Configura un dominio distinto por suscripción desde la web. Puedes activar hasta 20.' : '';
+    asociaciones[suscripcion.dominio_uso] !== suscripcion.id && !fueraDeLimite.has(suscripcion.dominio_uso));
+  elemento('#lista-ayuda').textContent = [
+    !suscripciones.length && 'Agrega una suscripción desde Ojo al Gasto.',
+    incompletas && 'Configura un dominio distinto por suscripción desde la web.',
+    fueraDeLimite.size > 0 && `Se incluyen los primeros ${MAX_DOMINIOS} dominios por orden alfabético.`,
+  ].filter(Boolean).join(' ');
   mostrarControles();
   mostrarSincronizacion(sincronizacion);
 }
@@ -103,26 +113,45 @@ async function cargarCuenta(preparar = true) {
   const intentoAnterior = preparacion?.intentoId;
   preparacion = null;
   autorizar.disabled = true;
+  listaCargada = false;
+  mostrarControles();
   try {
-    if (intentoAnterior) await pedir('cancelar_autorizacion', { intentoId: intentoAnterior });
-    const cuenta = await pedir('estado_cuenta');
+    const sesion = await pedir('estado_sesion');
     if (actual !== generacion) return;
-    conectado = cuenta.conectado;
-    suscripciones = cuenta.suscripciones ?? [];
-    asociaciones = asociacionesDeCuenta(suscripciones);
-    if (!conectado) {
-      elemento('#acceso').hidden = false;
+    conectado = sesion.conectado;
+    mostrarSesion();
+    if (intentoAnterior) await pedir('cancelar_autorizacion', { intentoId: intentoAnterior });
+    if (actual !== generacion) return;
+
+    if (conectado) {
+      elemento('#lista-ayuda').textContent = 'Cargando suscripciones…';
+      const cuenta = await pedir('estado_cuenta');
+      if (actual !== generacion) return;
+      conectado = cuenta.conectado;
+      suscripciones = cuenta.suscripciones ?? [];
+      ({ asociaciones, fueraDeLimite } = asociacionesDeCuenta(suscripciones));
+      listaCargada = conectado;
+      mostrarSesion();
+      mostrarCuenta();
+    } else {
+      suscripciones = [];
+      asociaciones = {};
+      fueraDeLimite = new Set();
+      mostrarCuenta();
       await pedir('preparar_conexion', { urlBase });
       if (actual === generacion) elemento('#ingresar').disabled = false;
     }
     if (actual !== generacion) return;
-    mostrarCuenta();
     elemento('#reintentar').hidden = true;
     if (preparar) await prepararAutorizacion(actual);
     else elemento('#configuracion').hidden = true;
   } catch (error) {
     if (actual !== generacion) return;
-    estado.textContent = error.message;
+    if (conectado && !listaCargada) {
+      elemento('#lista-ayuda').textContent = 'No se pudieron cargar las suscripciones. ' + error.message;
+    } else {
+      estado.textContent = error.message;
+    }
     elemento('#reintentar').hidden = false;
   }
 }
@@ -187,8 +216,9 @@ for (const [tipo, mensaje] of Object.entries({
     preparacion = null;
     autorizar.disabled = true;
     try {
-      if (intentoId) await pedir('cancelar_autorizacion', { intentoId });
-      await pedir(tipo);
+      const accion = pedir(tipo);
+      if (intentoId) void pedir('cancelar_autorizacion', { intentoId }).catch(() => {});
+      await accion;
       if (actual === generacion) estado.textContent = mensaje;
     } catch (error) {
       if (actual === generacion) estado.textContent = error.message;

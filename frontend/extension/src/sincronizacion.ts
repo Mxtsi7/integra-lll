@@ -149,6 +149,10 @@ export function crearSincronizacionNavegador(api: ApiChrome, coordinarMedicion: 
     },
     ciclo: () => serial(cicloInterno),
     mensaje(mensaje: any, controlador: any): Promise<unknown> | undefined {
+      if (mensaje.tipo === 'estado_sesion') {
+        // Los controles de privacidad deben estar disponibles mientras la API está caída o esperando.
+        return listo.then(() => ({ ok: true, conectado: !!sesion() }));
+      }
       if (mensaje.tipo === 'retirar' || mensaje.tipo === 'salir' || mensaje.tipo === 'pausar') {
         ++generacion; retirando = true;
         for (const recolector of controles.values()) recolector.detener();
@@ -203,9 +207,10 @@ export function crearSincronizacionNavegador(api: ApiChrome, coordinarMedicion: 
           const sesionConsultada = sesion();
           const suscripciones = sesionConsultada ? await getSuscripciones() : [];
           if (solicitud !== generacion || sesionConsultada !== sesion()) return { ok: false, cancelado: true };
+          // Al abrir o actualizar el panel, un cambio en la lista detiene la asociación anterior.
           const { configuracion } = await api.storage.session.get('configuracion');
           if (configuracion?.consentimiento && !configuracion.pausado &&
-              !mismasAsociaciones(configuracion.asociaciones, asociacionesDeCuenta(suscripciones))) {
+              !mismasAsociaciones(configuracion.asociaciones, asociacionesDeCuenta(suscripciones).asociaciones)) {
             await controlador.actualizar({ estado: 'pausado' });
             await suspender();
           }
@@ -222,7 +227,7 @@ export function crearSincronizacionNavegador(api: ApiChrome, coordinarMedicion: 
         if (mensaje.tipo === 'guardar' && autorizacion?.id !== mensaje.intentoId) return { ok: false, cancelado: true };
         const ids = [...new Set<string>(Object.values(asociaciones ?? {}) as string[])];
         if (!ids.length) throw new Error('Agrega un dominio en una de tus suscripciones desde la web.');
-        const esperadas = asociacionesDeCuenta(await getSuscripciones());
+        const { asociaciones: esperadas } = asociacionesDeCuenta(await getSuscripciones());
         if (actual !== generacion || retirando) return { ok: false, cancelado: true };
         if (!mismasAsociaciones(asociaciones, esperadas)) {
           throw new Error('Las asociaciones cambiaron. Actualiza la lista y vuelve a activar el registro.');

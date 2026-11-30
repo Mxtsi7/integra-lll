@@ -23,6 +23,8 @@ interface EditarSuscripcionFormProps {
   isSaving?: boolean;
   /** Mensaje si el guardado falló. Se muestra dentro del formulario. */
   error?: string | null;
+  errorDominio?: string;
+  onCambiarDominio?: () => void;
   /**
    * Avisa si hay cambios sin guardar respecto de los datos con que se abrió
    * (CH-16). Lo usa Homepage para preguntar antes de cerrar.
@@ -59,6 +61,8 @@ export function EditarSuscripcionForm({
   onCancel,
   isSaving = false,
   error = null,
+  errorDominio,
+  onCambiarDominio,
   onCambiosSinGuardar,
 }: EditarSuscripcionFormProps) {
   const [formData, setFormData] = useState<EditarSuscripcionFormData>(suscripcion);
@@ -115,7 +119,11 @@ export function EditarSuscripcionForm({
           etiqueta="Dominio para medir uso (opcional)"
           placeholder="www.ejemplo.com"
           value={formData.dominioUso ?? ""}
-          onChange={(evento) => handleChange("dominioUso", evento.target.value)}
+          error={errorDominio}
+          onChange={(evento) => {
+            handleChange("dominioUso", evento.target.value);
+            onCambiarDominio?.();
+          }}
         />
 
         <div className={styles.filaDoble}>

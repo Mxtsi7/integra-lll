@@ -439,6 +439,24 @@ describe("Guardar con el aviso visible no lo deja pendiente (CH-16, revisión PR
     expect(aviso()).not.toBeInTheDocument();
   });
 
+  it("muestra el error del dominio junto al campo al editar", async () => {
+    const mensaje = "Ingresa un dominio exacto.";
+    vi.mocked(actualizarSuscripcion).mockRejectedValueOnce(
+      new ErrorDeApi("No pudimos guardar", 400, { dominio_uso: [mensaje] }),
+    );
+    await montar();
+    abrirEdicion();
+    const dominio = enDialogo().getByLabelText("Dominio para medir uso (opcional)");
+    fireEvent.change(dominio, { target: { value: "https://ejemplo.com" } });
+    await act(async () => {
+      fireEvent.click(enDialogo().getByRole("button", { name: "Guardar cambios" }));
+    });
+
+    expect(dominio).toHaveAccessibleDescription(mensaje);
+    fireEvent.change(dominio, { target: { value: "ejemplo.com" } });
+    expect(dominio).not.toHaveAccessibleDescription(mensaje);
+  });
+
   it("al editar: modificar → Cancelar → guardar → reabrir, y no queda aviso", async () => {
     vi.mocked(actualizarSuscripcion).mockResolvedValue({ ...SPOTIFY, monto: 6990 });
     await montar();

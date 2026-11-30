@@ -177,7 +177,7 @@ export const Homepage: React.FC = () => {
   // Errores por campo del backend al crear (CH-09): el formulario los
   // muestra junto a cada campo en vez de un solo mensaje.
   const [addErroresCampos, setAddErroresCampos] = useState<Record<string, string[]> | null>(null);
-  const [editError, setEditError] = useState<string | null>(null);
+  const [editError, setEditError] = useState<{ general?: string; dominio?: string } | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   // se deshabilitan los botones de los formularios mientras la llamada está en vuelo
@@ -478,7 +478,7 @@ export const Homepage: React.FC = () => {
     // backend responde 400 con un mensaje genérico.
     const monto = parseFloat(data.monto.replace(",", "."));
     if (!data.nombre.trim() || Number.isNaN(monto)) {
-      setEditError("Revisa el nombre y el monto: no pueden quedar vacíos.");
+      setEditError({ general: "Revisa el nombre y el monto: no pueden quedar vacíos." });
       return;
     }
 
@@ -503,8 +503,10 @@ export const Homepage: React.FC = () => {
       continuarNavegacionPendiente();
       setEditando(null);
     } catch (err) {
-      const dominio = err instanceof ErrorDeApi ? err.campos?.dominio_uso : undefined;
-      setEditError(dominio?.[0] ?? mensajeDeError(err, "No pudimos guardar los cambios. Intenta de nuevo."));
+      const dominio = err instanceof ErrorDeApi ? err.campos?.dominio_uso?.[0] : undefined;
+      setEditError(dominio
+        ? { dominio }
+        : { general: mensajeDeError(err, "No pudimos guardar los cambios. Intenta de nuevo.") });
     } finally {
       setIsSavingEdit(false);
     }
@@ -895,7 +897,9 @@ export const Homepage: React.FC = () => {
             onCancel={intentarCerrarEditar}
             onCambiosSinGuardar={marcarCambios}
             isSaving={isSavingEdit}
-            error={editError}
+            error={editError?.general}
+            errorDominio={editError?.dominio}
+            onCambiarDominio={() => setEditError((actual) => actual?.dominio ? null : actual)}
           />
         </Modal>
       )}
