@@ -69,6 +69,36 @@ describe("Cuentas conectadas (CH-23)", () => {
     expect(screen.queryByText("La conexión con Gmail y Outlook todavía no está disponible.")).not.toBeInTheDocument();
   });
 
+  it("le dice al bloque de conectar qué proveedores ya tienen cuenta; una desconectada no cuenta", async () => {
+    const recibidos: string[][] = [];
+    await montar({
+      cargarCuentas: async () => [
+        cuenta({ id: "c-1", proveedor: "gmail", estado: "conectada" }),
+        cuenta({ id: "c-2", proveedor: "outlook", estado: "desconectada" }),
+      ],
+      accionConectar: (yaConectados) => {
+        recibidos.push(yaConectados);
+        return <p>bloque de conectar</p>;
+      },
+    });
+
+    expect(screen.getByText("bloque de conectar")).toBeInTheDocument();
+    expect(recibidos.at(-1)).toEqual(["gmail"]);
+  });
+
+  it("mientras el listado carga no bloquea ningún proveedor", async () => {
+    const recibidos: string[][] = [];
+    await montar({
+      cargarCuentas: () => new Promise(() => {}),
+      accionConectar: (yaConectados) => {
+        recibidos.push(yaConectados);
+        return <p>bloque de conectar</p>;
+      },
+    });
+
+    expect(recibidos.at(-1)).toEqual([]);
+  });
+
   it("lleva a las importaciones, donde se ve cómo va cada una (CH-27)", async () => {
     await montar();
     expect(within(seccionCuentas()).getByRole("link", { name: "Ver importaciones" })).toHaveAttribute("href", "/importaciones");

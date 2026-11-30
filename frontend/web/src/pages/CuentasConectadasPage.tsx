@@ -15,11 +15,16 @@ import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { MENSAJE_SIN_RED } from '../utils/mensajes';
 
+const PROVEEDORES_DE_CORREO: ProveedorCorreo[] = ['gmail', 'outlook'];
 const MENSAJE_ERROR = 'No pudimos cargar tus cuentas conectadas. Intenta de nuevo.';
 
 export interface CuentasConectadasPageProps {
   cargarCuentas?: () => Promise<CuentaConectada[]>;
-  accionConectar?: ReactNode;
+  /**
+   * El bloque para conectar. Si es una función, recibe los proveedores que ya
+   * tienen una cuenta vinculada, para no ofrecer conectar otra del mismo.
+   */
+  accionConectar?: ReactNode | ((yaConectados: ProveedorCorreo[]) => ReactNode);
   onDesconectar?: (id: string) => Promise<CuentaConectada>;
   onReautorizar?: (proveedor: ProveedorCorreo) => Promise<string>;
   redirigir?: (url: string) => void;
@@ -200,6 +205,15 @@ export function CuentasConectadasPage({
     }
   }
 
+  // Una cuenta desconectada ya no ocupa su proveedor: se puede conectar otra.
+  // Mientras el listado carga o falla no se bloquea nada: no se sabe qué hay.
+  const yaConectados: ProveedorCorreo[] =
+    estado.tipo === 'listo'
+      ? PROVEEDORES_DE_CORREO.filter((proveedor) =>
+          estado.cuentas.some((c) => c.proveedor === proveedor && c.estado !== 'desconectada'),
+        )
+      : [];
+
   return (
     <AppLayout
       headerTitulo="Cuentas conectadas"
@@ -212,7 +226,7 @@ export function CuentasConectadasPage({
           icono={<Plug size={19} aria-hidden="true" />}
           tinte="turquesa"
         >
-          {accionConectar ?? (
+          {(typeof accionConectar === 'function' ? accionConectar(yaConectados) : accionConectar) ?? (
             <p className={styles.mensaje}>La conexión con Gmail y Outlook todavía no está disponible.</p>
           )}
         </Seccion>

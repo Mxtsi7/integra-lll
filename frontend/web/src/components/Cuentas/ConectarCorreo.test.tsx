@@ -15,6 +15,21 @@ describe('ConectarCorreo', () => {
     expect((screen.getByRole('button', { name: /Conectar Outlook/ }) as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it('con una cuenta de Gmail ya conectada no ofrece conectar otra, y Outlook sigue disponible', () => {
+    const onIniciar = vi.fn();
+    render(<ConectarCorreo onIniciar={onIniciar} redirigir={vi.fn()} yaConectados={['gmail']} />);
+
+    expect(screen.getByText(/Ya tienes una cuenta de Gmail conectada/)).toBeTruthy();
+    expect(screen.queryByRole('checkbox', { name: /Gmail/ })).toBeNull();
+    const gmail = screen.getByRole('button', { name: /Conectar Gmail/ }) as HTMLButtonElement;
+    expect(gmail.disabled).toBe(true);
+    fireEvent.click(gmail);
+    expect(onIniciar).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /Outlook/ }));
+    expect((screen.getByRole('button', { name: /Conectar Outlook/ }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it('pide la URL del proveedor elegido y redirige', async () => {
     const onIniciar = vi.fn().mockResolvedValue(URL_GOOGLE);
     const redirigir = vi.fn();
