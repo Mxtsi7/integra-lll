@@ -612,3 +612,71 @@ class ProveedorGeminiTests(TestCase):
 
         self.assertEqual(respuesta.status_code, 200)
         self.assertEqual(respuesta.json()["motivo"], "proveedor_no_disponible")
+
+    def responder_con(self, texto, contexto):
+        """Consulta con ese contexto; Gemini contesta `texto`. Devuelve la respuesta y el prompt."""
+        from analytics.asistente import consultar_proveedor
+
+        with patch(
+            "analytics.asistente.requests.post", return_value=respuesta_gemini(texto)
+        ) as post:
+            resultado = consultar_proveedor(contexto, timeout=1.0)
+        prompt = post.call_args.kwargs["json"]["contents"][0]["parts"][0]["text"]
+        return resultado["respuesta"], prompt
+
+    def test_devuelve_los_nombres_reales_en_vez_de_los_alias(self):
+        respuesta, prompt = self.responder_con(
+            "Revisa servicio_2 antes que Servicio_1.",
+            contexto_con_servicios("Netflix", "Spotify"),
+        )
+
+        self.assertEqual(respuesta, "Revisa Spotify antes que Netflix.")
+        # A Gemini siguen yendo solo los alias.
+        self.assertNotIn("Netflix", prompt)
+        self.assertNotIn("Spotify", prompt)
+
+    def test_cada_alias_se_cambia_entero_y_uno_desconocido_queda_igual(self):
+        nombres = [f"Servicio {letra}" for letra in "ABCDEFGHIJ"]
+
+        respuesta, _ = self.responder_con(
+            "servicio_10, servicio_1 y servicio_11.", contexto_con_servicios(*nombres)
+        )
+
+        self.assertEqual(respuesta, "Servicio J, Servicio A y servicio_11.")
+
+    def test_quita_el_articulo_que_venia_con_el_alias(self):
+        # «el servicio_2» se leería «el Spotify»; «del» y «al» quedan en «de» y «a».
+        respuesta, _ = self.responder_con(
+            "El servicio_1 cuesta más que la servicio_2. Habla del servicio_1 y al servicio_2.",
+            contexto_con_servicios("Netflix", "Spotify"),
+        )
+
+        self.assertEqual(
+            respuesta, "Netflix cuesta más que Spotify. Habla de Netflix y a Spotify."
+        )
+
+    def test_quita_el_formato_markdown(self):
+        respuesta, _ = self.responder_con(
+            "## Resumen\n**Revisa** el __streaming__ primero.\n* Uno\n* Dos",
+            contexto_con_servicios("Netflix"),
+        )
+
+        self.assertEqual(respuesta, "Resumen\nRevisa el streaming primero.\n- Uno\n- Dos")
+
+    def test_pide_a_gemini_texto_sin_formato(self):
+        from analytics.asistente import INSTRUCCIONES
+
+        self.assertIn("sin formato Markdown", INSTRUCCIONES)
+        # «Texto plano» hacía que Gemini dejara de poner tildes.
+        self.assertIn("con tildes", INSTRUCCIONES)
+
+
+def contexto_con_servicios(*nombres):
+    """Un contexto con un uso mensual por servicio, en ese orden (servicio_1, servicio_2…)."""
+    return {
+        "uso_mensual": [
+            {"servicio": nombre, "mes": "2026-11", "minutos": 10, "dias_con_uso": 1}
+            for nombre in nombres
+        ],
+        "recomendaciones": [],
+    }
