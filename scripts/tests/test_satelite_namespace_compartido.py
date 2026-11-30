@@ -130,6 +130,10 @@ estado = cargar()
 orden = " ".join(args)
 if args[:2] == ["auth", "can-i"]:
     print("yes")
+elif args[:2] == ["get", "secret"] and args[2] in os.environ.get("DOBLE_PROHIBIDOS", "").split(","):
+    # Leer existe pero no se deja: lo que contesta un RBAC sin `get secrets`.
+    print(f'Error from server (Forbidden): secrets "{args[2]}" is forbidden', file=sys.stderr)
+    sys.exit(1)
 elif args[0] == "get" and args[1] in ("secret", "configmap", "cronjob"):
     tipo = {"secret": "Secret", "configmap": "ConfigMap", "cronjob": "CronJob"}[args[1]]
     objeto = estado.get(clave(ns, tipo, args[2]))
@@ -238,11 +242,18 @@ def cluster(tmp_path):
     entorno.pop("SOLO_ENSAYAR", None)
 
     class Cluster:
+        def intentar(self, servicio, **extra):
+            """Corre el guion y devuelve cómo terminó, sin exigir que salga bien."""
+            return subprocess.run([BASH, str(GUION), servicio], capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace", env={**entorno, **extra}, timeout=180)
+
         def desplegar(self, servicio):
-            resultado = subprocess.run([BASH, str(GUION), servicio], capture_output=True, text=True,
-                                       encoding="utf-8", errors="replace", env=entorno, timeout=180)
+            resultado = self.intentar(servicio)
             assert resultado.returncode == 0, (servicio, resultado.stdout[-1500:], resultado.stderr[-1500:])
             return resultado
+
+        def llamadas(self):
+            return registro.read_text(encoding="utf-8").splitlines()
 
         def estado(self):
             return json.loads((datos / "estado.json").read_text(encoding="utf-8"))
@@ -435,3 +446,45 @@ def test_el_nucleo_queda_apuntando_a_analytics(cluster):
     datos = cluster.estado()[f"{NUCLEO}/ConfigMap/ojoalgasto"]["data"]
     assert datos["URL_ANALYTICS"] == f"http://analytics.{SATELITE}:8004"
     assert datos["ELIMINACION_DESTINOS"].split(",") == ["subscriptions", "notifications", "analytics"]
+
+
+# ── La clave de Gemini (ojoalgasto-ia) ──────────────────────────────────────
+# Revisión de #250: el guion tomaba un Secret que no se pudo leer por uno que
+# no existe y seguía. Sin la clave analytics funciona; con un error, no se sabe.
+
+def _aplico_manifiestos(llamadas):
+    """El apply de verdad de los manifiestos (no el ensayo ni los secretos por tubería)."""
+    return [l for l in llamadas if l.startswith(f"apply -n {SATELITE} -f ")
+            and "--dry-run" not in l and not l.endswith(" -")]
+
+
+def test_si_no_se_puede_leer_la_clave_de_ia_se_detiene_antes_de_copiar_o_aplicar(cluster):
+    resultado = cluster.intentar("analytics", DOBLE_PROHIBIDOS="ojoalgasto-ia")
+
+    assert resultado.returncode != 0
+    assert "Forbidden" in resultado.stderr, "el error de kubectl tiene que quedar a la vista"
+    assert "No se pudo leer el Secret ojoalgasto-ia" in resultado.stderr
+    llamadas = cluster.llamadas()
+    assert not _aplico_manifiestos(llamadas)
+    assert not any(l.startswith(f"patch configmap ojoalgasto -n {NUCLEO}") for l in llamadas)
+    assert not [k for k in cluster.estado() if k.startswith(f"{SATELITE}/")], "se copió algo al satélite"
+
+
+def test_sin_la_clave_de_ia_analytics_se_despliega_igual(cluster):
+    resultado = cluster.desplegar("analytics")
+
+    assert "ojoalgasto-ia: no existe" in resultado.stderr
+    assert f"{SATELITE}/Secret/ojoalgasto-ia" not in cluster.estado()
+    assert any(l.startswith(f"get secret ojoalgasto-ia -n {NUCLEO}") and "--ignore-not-found" in l
+               for l in cluster.llamadas())
+
+
+def test_con_la_clave_de_ia_se_copia_solo_gemini_api_key(cluster):
+    cluster.sembrar(_secreto("ojoalgasto-ia", GEMINI_API_KEY="g" * 39, OTRA_CLAVE="o" * 10), espacio=NUCLEO)
+
+    cluster.desplegar("analytics")
+
+    estado = cluster.estado()
+    assert _datos(estado, "Secret", "ojoalgasto-ia") == {"GEMINI_API_KEY"}
+    assert "GEMINI_API_KEY" in _claves_que_recibe(estado, "analytics")
+    assert _rotas(estado) == []

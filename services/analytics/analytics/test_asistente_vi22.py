@@ -1,5 +1,9 @@
 """VI-22 / VI-24: asistente Premium, aislamiento de tenant y degradación."""
 
+import http.server
+import json
+import threading
+import time
 from datetime import date
 from decimal import Decimal
 from unittest.mock import patch
@@ -37,19 +41,9 @@ def pedir(client, **extra):
     )
 
 
-class RespuestaGemini:
-    """Lo que `requests.post` devuelve; solo lo que lee el proveedor."""
-
-    def __init__(self, cuerpo, status_code=200):
-        self.status_code = status_code
-        self._cuerpo = cuerpo
-
-    def json(self):
-        return self._cuerpo
-
-
 def respuesta_gemini(texto=None, *, partes=None, status_code=200, cuerpo=None):
-    """Una respuesta de generateContent con un candidato, o el cuerpo que se pida."""
+    """Lo que devuelve `_post_con_plazo`: el código HTTP y el cuerpo de generateContent,
+    con un candidato o con el cuerpo que se pida."""
     if cuerpo is None:
         partes = partes if partes is not None else [{"text": texto}]
         cuerpo = {
@@ -57,7 +51,7 @@ def respuesta_gemini(texto=None, *, partes=None, status_code=200, cuerpo=None):
                 {"content": {"role": "model", "parts": partes}, "finishReason": "STOP"}
             ]
         }
-    return RespuestaGemini(cuerpo, status_code)
+    return status_code, json.dumps(cuerpo).encode("utf-8")
 
 
 def crear_uso(organizacion_id=ORG, *, nombre=None, minutos=120):
@@ -358,7 +352,7 @@ class PayloadProveedorTests(TestCase):
         from analytics.asistente import INSTRUCCIONES, consultar_proveedor
 
         with patch(
-            "analytics.asistente.requests.post",
+            "analytics.asistente._post_con_plazo",
             return_value=respuesta_gemini(texto="ok"),
         ) as post:
             resultado = consultar_proveedor(
@@ -372,17 +366,20 @@ class PayloadProveedorTests(TestCase):
 
         self.assertEqual(resultado, {"respuesta": "ok"})
         post.assert_called_once()
-        (url,), kwargs = post.call_args
+        (url, cabeceras, enviado, plazo), _ = post.call_args
         self.assertEqual(
             url,
             "https://generativelanguage.googleapis.com/v1beta/models/"
             "gemini-de-prueba:generateContent",
         )
         # La clave viaja en la cabecera: la URL aparece en errores y registros.
-        self.assertEqual(kwargs["headers"], {"x-goog-api-key": "clave-de-prueba"})
+        self.assertEqual(
+            cabeceras,
+            {"Content-Type": "application/json", "x-goog-api-key": "clave-de-prueba"},
+        )
         self.assertNotIn("clave-de-prueba", url)
-        self.assertEqual(kwargs["timeout"], 1.0)
-        cuerpo = kwargs["json"]
+        self.assertEqual(plazo, 1.0)
+        cuerpo = json.loads(enviado)
         self.assertEqual(
             set(cuerpo), {"systemInstruction", "contents", "generationConfig"}
         )
@@ -490,7 +487,7 @@ class ProveedorGeminiTests(TestCase):
     def consultar(self, **comportamiento):
         from analytics.asistente import consultar_proveedor
 
-        with patch("analytics.asistente.requests.post", **comportamiento):
+        with patch("analytics.asistente._post_con_plazo", **comportamiento):
             return consultar_proveedor(self.CONTEXTO, timeout=1.0)
 
     def test_une_las_partes_de_texto_y_omite_el_razonamiento(self):
@@ -565,7 +562,7 @@ class ProveedorGeminiTests(TestCase):
     def test_sin_clave_no_llama_a_gemini(self):
         from analytics.politica_ia import ProveedorNoConfigurado
 
-        with patch("analytics.asistente.requests.post") as post:
+        with patch("analytics.asistente._post_con_plazo") as post:
             with self.assertRaises(ProveedorNoConfigurado):
                 from analytics.asistente import consultar_proveedor
 
@@ -577,7 +574,7 @@ class ProveedorGeminiTests(TestCase):
         crear_uso(nombre="Streaming")
 
         with patch(
-            "analytics.asistente.requests.post",
+            "analytics.asistente._post_con_plazo",
             return_value=respuesta_gemini("Revisa el streaming."),
         ):
             respuesta = pedir(self.client)
@@ -588,13 +585,11 @@ class ProveedorGeminiTests(TestCase):
         self.assertEqual(cuerpo["respuesta"], "Revisa el streaming.")
 
     def test_si_gemini_no_responde_a_tiempo_el_motivo_es_timeout(self):
-        import requests
-
         crear_uso(nombre="Streaming")
 
         with patch(
-            "analytics.asistente.requests.post",
-            side_effect=requests.Timeout("lento"),
+            "analytics.asistente._post_con_plazo",
+            side_effect=TimeoutError("lento"),
         ):
             respuesta = pedir(self.client)
 
@@ -602,11 +597,9 @@ class ProveedorGeminiTests(TestCase):
         self.assertEqual(respuesta.json()["motivo"], "timeout")
 
     def test_sin_conexion_el_motivo_es_proveedor_no_disponible(self):
-        import requests
-
         with patch(
-            "analytics.asistente.requests.post",
-            side_effect=requests.ConnectionError("sin red"),
+            "analytics.asistente._post_con_plazo",
+            side_effect=ConnectionRefusedError("sin red"),
         ):
             respuesta = pedir(self.client)
 
@@ -618,10 +611,10 @@ class ProveedorGeminiTests(TestCase):
         from analytics.asistente import consultar_proveedor
 
         with patch(
-            "analytics.asistente.requests.post", return_value=respuesta_gemini(texto)
+            "analytics.asistente._post_con_plazo", return_value=respuesta_gemini(texto)
         ) as post:
             resultado = consultar_proveedor(contexto, timeout=1.0)
-        prompt = post.call_args.kwargs["json"]["contents"][0]["parts"][0]["text"]
+        prompt = json.loads(post.call_args.args[2])["contents"][0]["parts"][0]["text"]
         return resultado["respuesta"], prompt
 
     def test_devuelve_los_nombres_reales_en_vez_de_los_alias(self):
@@ -680,3 +673,121 @@ def contexto_con_servicios(*nombres):
         ],
         "recomendaciones": [],
     }
+
+
+class _GeminiLocal(http.server.BaseHTTPRequestHandler):
+    """Un generateContent de mentira en 127.0.0.1 que tarda lo que se le pida."""
+
+    def do_POST(self):  # noqa: N802 - nombre de http.server
+        servidor = self.server
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        servidor.recibido.append(
+            {"ruta": self.path, "clave": self.headers.get("x-goog-api-key")}
+        )
+        cuerpo = json.dumps(servidor.cuerpo).encode("utf-8")
+        try:
+            time.sleep(servidor.antes_de_cabeceras)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(cuerpo)))
+            self.end_headers()
+            tamano = -(-len(cuerpo) // servidor.partes)
+            for inicio in range(0, len(cuerpo), tamano):
+                self.wfile.write(cuerpo[inicio : inicio + tamano])
+                self.wfile.flush()
+                time.sleep(servidor.pausa)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass  # el cliente cortó al vencer su plazo: es lo que se prueba
+
+    def log_message(self, *args):
+        pass
+
+
+@override_settings(GEMINI_API_KEY="clave-de-prueba", IA_MODELO="gemini-de-prueba")
+class PlazoTotalGeminiTests(TestCase):
+    """Revisión de #250: el plazo es el total de la llamada, no cada espera de lectura.
+
+    Con un servidor HTTP de verdad: `requests` aceptaba un cuerpo que llegaba por
+    partes aunque la llamada entera pasara del plazo.
+    """
+
+    PLAZO = 0.5
+
+    def setUp(self):
+        servidor = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _GeminiLocal)
+        servidor.daemon_threads = True
+        servidor.recibido = []
+        servidor.cuerpo = {
+            "candidates": [{"content": {"parts": [{"text": "Revisa el streaming."}]}}]
+        }
+        servidor.antes_de_cabeceras = 0
+        servidor.partes = 1
+        servidor.pausa = 0
+        threading.Thread(target=servidor.serve_forever, daemon=True).start()
+        self.addCleanup(servidor.server_close)
+        self.addCleanup(servidor.shutdown)
+        self.servidor = servidor
+        url = (
+            f"http://127.0.0.1:{servidor.server_address[1]}"
+            "/v1beta/models/{modelo}:generateContent"
+        )
+        apuntar = patch("analytics.asistente.URL_GEMINI", url)
+        apuntar.start()
+        self.addCleanup(apuntar.stop)
+
+    def consultar(self):
+        from analytics.asistente import consultar_proveedor
+
+        return consultar_proveedor({"uso_mensual": []}, timeout=self.PLAZO)
+
+    def test_un_cuerpo_por_partes_que_pasa_del_plazo_degrada_por_timeout(self):
+        # La reproducción de la revisión, más rápida: cinco partes con 0,3 s
+        # entre una y otra tardan 1,5 s; el plazo es 0,5 s.
+        from analytics.politica_ia import PoliticaIA
+
+        self.servidor.partes, self.servidor.pausa = 5, 0.3
+        crear_uso(nombre="Streaming")
+
+        with patch(
+            "analytics.views._politica_ia",
+            return_value=PoliticaIA(timeout=self.PLAZO, simultaneas=1),
+        ):
+            inicio = time.monotonic()
+            respuesta = pedir(self.client)
+            duracion = time.monotonic() - inicio
+
+        cuerpo = respuesta.json()
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(cuerpo["estado"], "degradado")
+        self.assertEqual(cuerpo["motivo"], "timeout")
+        self.assertIn("resumen con IA no está disponible", cuerpo["respuesta"])
+        self.assertNotIn("Revisa el streaming.", cuerpo["respuesta"])
+        self.assertLess(duracion, self.PLAZO + 1.0)
+
+    def test_si_las_cabeceras_no_llegan_a_tiempo_es_timeout(self):
+        self.servidor.antes_de_cabeceras = 1.5
+
+        inicio = time.monotonic()
+        with self.assertRaises(TimeoutError):
+            self.consultar()
+
+        self.assertLess(time.monotonic() - inicio, self.PLAZO + 1.0)
+
+    def test_a_tiempo_responde_y_la_clave_va_en_la_cabecera(self):
+        self.servidor.partes, self.servidor.pausa = 3, 0.05
+
+        resultado = self.consultar()
+
+        self.assertEqual(resultado, {"respuesta": "Revisa el streaming."})
+        (recibido,) = self.servidor.recibido
+        self.assertEqual(
+            recibido["ruta"], "/v1beta/models/gemini-de-prueba:generateContent"
+        )
+        self.assertEqual(recibido["clave"], "clave-de-prueba")
+        self.assertNotIn("clave-de-prueba", recibido["ruta"])
+
+    def test_los_certificados_se_cargan_una_sola_vez(self):
+        # Cargarlos en cada llamada tardaba cerca de 1 s en Windows, del plazo de 3,5 s.
+        from analytics.asistente import _contexto_tls
+
+        self.assertIs(_contexto_tls(), _contexto_tls())

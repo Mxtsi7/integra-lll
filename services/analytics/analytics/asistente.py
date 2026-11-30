@@ -19,15 +19,20 @@ estado degradado/no disponible y se explica la incertidumbre.
 
 from __future__ import annotations
 
+import functools
+import http.client
 import json
 import logging
 import re
+import socket
+import ssl
+import time
 import unicodedata
 from datetime import date
 from decimal import Decimal
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
-import requests
+import certifi
 from django.conf import settings
 from django.db import DatabaseError
 from django.utils import timezone
@@ -450,38 +455,89 @@ def consultar_proveedor(contexto: dict, *, timeout: float, mensaje: str = "") ->
         raise ProveedorNoConfigurado("Falta GEMINI_API_KEY")
 
     modelo = getattr(settings, "IA_MODELO", "gemini-3.5-flash-lite")
-    try:
-        respuesta = requests.post(
-            URL_GEMINI.format(modelo=quote(modelo, safe="")),
-            headers={"x-goog-api-key": clave},
-            json={
-                "systemInstruction": {"parts": [{"text": INSTRUCCIONES}]},
-                "contents": [
-                    {"role": "user", "parts": [{"text": prompt_de_usuario(contexto, mensaje)}]}
-                ],
-                # Sin temperature ni thinkingConfig: los modelos nuevos ignoran la
-                # temperatura y no todos aceptan el mismo nivel de razonamiento, así
-                # que cambiar IA_MODELO no rompe la petición.
-                "generationConfig": {
-                    "maxOutputTokens": getattr(settings, "IA_MAX_TOKENS", 512)
-                },
-            },
-            timeout=timeout,
-        )
-    except requests.Timeout as exc:
-        raise TimeoutError("Gemini no respondió a tiempo") from exc
+    cuerpo = {
+        "systemInstruction": {"parts": [{"text": INSTRUCCIONES}]},
+        "contents": [{"role": "user", "parts": [{"text": prompt_de_usuario(contexto, mensaje)}]}],
+        # Sin temperature ni thinkingConfig: los modelos nuevos ignoran la
+        # temperatura y no todos aceptan el mismo nivel de razonamiento, así
+        # que cambiar IA_MODELO no rompe la petición.
+        "generationConfig": {"maxOutputTokens": getattr(settings, "IA_MAX_TOKENS", 512)},
+    }
+    status, datos = _post_con_plazo(
+        URL_GEMINI.format(modelo=quote(modelo, safe="")),
+        {"Content-Type": "application/json", "x-goog-api-key": clave},
+        json.dumps(cuerpo).encode("utf-8"),
+        timeout,
+    )
 
-    if respuesta.status_code >= 400:
+    if status >= 400:
         # Solo el código y el estado de Google: el mensaje puede repetir lo enviado.
-        log.warning(
-            "gemini_error status=%s estado=%s",
-            respuesta.status_code,
-            _estado_de_error_gemini(respuesta),
-        )
-        raise RuntimeError(f"Gemini respondió {respuesta.status_code}")
+        log.warning("gemini_error status=%s estado=%s", status, _estado_de_error_gemini(datos))
+        raise RuntimeError(f"Gemini respondió {status}")
 
-    texto = _texto_plano(_texto_de_gemini(respuesta.json()))
+    texto = _texto_plano(_texto_de_gemini(json.loads(datos)))
     return {"respuesta": _con_nombres_reales(texto, nombres_de_los_alias(contexto))[:MAX_RESPUESTA]}
+
+
+@functools.cache
+def _contexto_tls() -> ssl.SSLContext:
+    """Los certificados de confianza, los mismos que usa `requests` (certifi).
+
+    Se arma una sola vez por proceso: cargarlos tarda (cerca de 1 s en Windows)
+    y, hecho en cada llamada, se comía buena parte del plazo.
+    """
+    return ssl.create_default_context(cafile=certifi.where())
+
+
+def _post_con_plazo(url: str, cabeceras: dict[str, str], cuerpo: bytes, plazo: float) -> tuple[int, bytes]:
+    """POST con un plazo para la llamada entera. Devuelve el código HTTP y el cuerpo.
+
+    El timeout de `requests` vale para cada espera de lectura, no para el total:
+    un cuerpo que llega por partes podía pasar del plazo y aceptarse igual. Acá,
+    antes de enviar, de leer las cabeceras y de cada lectura del cuerpo, el socket
+    espera solo lo que queda; al agotarse, la conexión se cierra y se lanza
+    TimeoutError. No cubre la resolución DNS ni cabeceras que lleguen de a una línea.
+    """
+    limite = time.monotonic() + plazo
+    partes = urlsplit(url)
+    if partes.scheme == "https":
+        conexion = http.client.HTTPSConnection(partes.hostname, partes.port, timeout=plazo, context=_contexto_tls())
+    else:
+        conexion = http.client.HTTPConnection(partes.hostname, partes.port, timeout=plazo)
+    respuesta = None
+    try:
+        conexion.connect()
+        # Se guarda ahora: con una respuesta que cierra la conexión, getresponse()
+        # suelta `conexion.sock` y lo que se le hiciera después no tendría efecto.
+        sock = conexion.sock
+
+        def esperar_solo_lo_que_queda():
+            queda = limite - time.monotonic()
+            if queda <= 0:
+                raise TimeoutError("Gemini no respondió dentro del plazo")
+            sock.settimeout(queda)
+
+        esperar_solo_lo_que_queda()
+        conexion.request("POST", f"{partes.path}?{partes.query}" if partes.query else partes.path,
+                         body=cuerpo, headers=cabeceras)
+        esperar_solo_lo_que_queda()
+        respuesta = conexion.getresponse()
+        leido = bytearray()
+        # Al terminar el cuerpo, http.client cierra la respuesta (y el socket, si
+        # la conexión no sigue abierta): ahí ya no hay nada que esperar.
+        while not respuesta.isclosed():
+            esperar_solo_lo_que_queda()
+            trozo = respuesta.read1(65536)
+            if not trozo:
+                break
+            leido += trozo
+        return respuesta.status, bytes(leido)
+    except socket.timeout as exc:
+        raise TimeoutError("Gemini no respondió dentro del plazo") from exc
+    finally:
+        if respuesta is not None:
+            respuesta.close()
+        conexion.close()
 
 
 def _texto_plano(texto: str) -> str:
@@ -507,10 +563,10 @@ def _con_nombres_reales(texto: str, nombres: dict[str, str]) -> str:
     )
 
 
-def _estado_de_error_gemini(respuesta) -> str:
+def _estado_de_error_gemini(datos: bytes) -> str:
     """El `error.status` de Google (p. ej. INVALID_ARGUMENT), o "desconocido"."""
     try:
-        estado = respuesta.json()["error"]["status"]
+        estado = json.loads(datos)["error"]["status"]
     except (ValueError, TypeError, KeyError):
         return "desconocido"
     return sanear_texto(estado, limite=60) if isinstance(estado, str) else "desconocido"
