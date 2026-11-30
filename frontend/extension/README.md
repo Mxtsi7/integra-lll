@@ -1,17 +1,18 @@
-# Sincronización de uso — actualización del 25 de noviembre de 2026
+# Extensión de Ojo al Gasto
 
-La extensión ahora inicia sesión contra el gateway HTTPS, valida las suscripciones asociadas y solicita consentimiento servidor antes de capturar. Cola, UUID y cursores se guardan en `storage.local`; los tokens sólo en `storage.session`. El panel permite pausar, reanudar, retirar y ver pendientes/último acuse. Después de reiniciar Chrome hay que iniciar sesión y volver a autorizar: los eventos pendientes de esa cuenta se conservan.
+1. En la web, crea o edita la suscripción y guarda su **Dominio para medir uso**, por ejemplo `www.ejemplo.com`.
+2. Desde la raíz del repositorio, ejecuta `npm ci --prefix frontend` y `npm run build --prefix frontend/extension`.
+3. En Chrome o Edge de escritorio, activa **Modo desarrollador** en la página de extensiones y carga `frontend/extension` descomprimida, con los dos archivos de `dist/`.
+4. Abre el popup e inicia sesión. La lista trae los nombres y dominios de tu cuenta. Pulsa **Aceptar y activar** para autorizar los dominios elegibles en Chrome.
+5. Mantén abierto un dominio autorizado, interactúa con él durante unos dos minutos y pulsa **Sincronizar**. Revisa el último envío y el historial de la suscripción en la web.
 
-Antes de cargarla descomprimida, ejecutar desde la raíz:
+Se usa el hostname HTTPS exacto, incluido `www` cuando corresponda. Si un dominio está repetido entre suscripciones vigentes se excluye hasta resolver la asociación. Las suscripciones canceladas o sin dominio siguen en la lista, sin captura. Se habilitan hasta 20 dominios por autorización. Tras editar los dominios en la web, pulsa **Actualizar** en la extensión y autoriza la lista nueva.
 
-```sh
-npm ci --prefix frontend
-npm run build --prefix frontend/extension
-```
+El build apunta por defecto al despliegue de Ojo al Gasto en Censei. Para otro gateway, define `OJOALGASTO_EXTENSION_API` antes de compilar, con una URL HTTPS terminada en `/api`. El backend debe tener aplicada la migración `0023_dominio_uso`.
 
-Cargar la carpeta `frontend/extension` completa, incluyendo `dist/background.js`, desde Extensiones → Modo desarrollador. Cada servidor y dominio solicita su permiso HTTPS opcional. No publicar ni distribuir tokens. Más detalle: [política y validación de los recolectores](../../docs/recolectores-sincronizacion.md).
+El menú **Administrar registro** permite retirar el consentimiento o cerrar sesión. Tras reiniciar Chrome debes iniciar sesión y volver a autorizar. [Política de cola, privacidad y sincronización](../../docs/recolectores-sincronizacion.md).
 
-Las secciones siguientes describen entregas históricas. Sus frases sobre ausencia de login, cola o envío corresponden a esas fechas y están reemplazadas por esta actualización.
+Las siguientes secciones son un registro histórico del desarrollo.
 
 ---
 

@@ -3,20 +3,40 @@ import assert from 'node:assert/strict';
 import { navegador, documento, vaciarCola } from './utilidades/navegador.js';
 
 let carga = 0;
+const idSuscripcion = '21e0cc35-c621-42f0-81c2-59d68cfb899e';
+let suscripciones;
+
+function cuentaCon(dominios, primerId = idSuscripcion) {
+  suscripciones = dominios.map((dominio_uso, indice) => ({
+    id: indice === 0 ? primerId : '31e0cc35-c621-42f0-81c2-59d68cfb899e',
+    nombre: 'Servicio ' + (indice + 1), dominio_uso,
+  }));
+}
+function actualizarCuenta(dominios, primerId) {
+  cuentaCon(dominios, primerId);
+  return document.querySelector('#recargar').click();
+}
+function enviarAutorizacion() {
+  return document.querySelector('#configuracion').submit({ preventDefault() {} });
+}
 async function cargar() {
   const prueba = navegador();
   globalThis.chrome = prueba.api;
+  globalThis.__URL_API_EXTENSION__ = 'https://gateway.test/api';
+  cuentaCon(['example.com']);
+  const enviar = prueba.api.runtime.sendMessage;
+  prueba.api.runtime.sendMessage = mensaje => mensaje.tipo === 'estado_cuenta' ?
+    Promise.resolve({ ok: true, conectado: true, suscripciones }) : enviar(mensaje);
   globalThis.document = documento();
   await import(`../src/background.js?caso=${carga++}`);
   await import(`../src/popup.js?caso=${carga++}`);
   await vaciarCola();
-  document.querySelector('#dominios').value = 'example.com';
   return prueba;
 }
-async function aceptar() {
-  document.querySelector('#dominios').input?.();
-  await vaciarCola();
-  return document.querySelector('#configuracion').submit({ preventDefault() {} });
+async function aceptar(dominios) {
+  if (dominios) await actualizarCuenta(dominios);
+  else if (document.querySelector('#autorizar').disabled) await document.querySelector('#recargar').click();
+  return enviarAutorizacion();
 }
 function retirar() { return document.querySelector('#retirar').click(); }
 function textoCaptura() {
@@ -42,8 +62,6 @@ test('retirar invalida el permiso pendiente; solo una nueva aceptación puede ac
   assert.ok(!almacen.configuracion?.consentimiento, 'la concesión tardía no debe reactivar');
   assert.deepEqual([...permisos], []);
   api.permissions.request = solicitar;
-  document.querySelector('#dominios').value = 'example.com';
-  document.querySelector('#consentimiento').checked = true;
   await aceptar();
   await vaciarCola();
   assert.equal(almacen.configuracion.consentimiento, true);
@@ -58,8 +76,6 @@ test('la limpieza tardía respeta el mismo host de una aceptación posterior', a
   await vaciarCola();
   await retirar();
   api.permissions.request = solicitar;
-  document.querySelector('#dominios').value = 'example.com';
-  document.querySelector('#consentimiento').checked = true;
   await aceptar();
   await vaciarCola();
   const sesionNueva = almacen.configuracion.id;
@@ -100,21 +116,20 @@ test('el panel abierto actualiza A a B cuando termina una consulta de pestaña d
   enfocar(2);
   await consultando;
   await abrirPanel();
-  assert.equal(textoCaptura(), 'navegando');
+  assert.equal(textoCaptura(), 'Cargando página');
   liberar();
   await vaciarCola();
   assert.equal(almacen.observacion.dominio, null);
   assert.doesNotMatch(textoCaptura(), /example\.com/);
-  assert.match(textoCaptura(), /sin_dominio_autorizado/);
-  document.querySelector('#dominios').value = 'nuevo.com';
-  await document.querySelector('#dominios').input();
+  assert.match(textoCaptura(), /Esperando un sitio autorizado/);
+  await actualizarCuenta(['nuevo.com']);
   enfocar(1);
   await vaciarCola();
   assert.match(textoCaptura(), /example\.com/);
-  assert.equal(document.querySelector('#dominios').value, 'nuevo.com');
+  assert.match(document.querySelector('#lista-suscripciones').children[0].children[1].textContent, /nuevo\.com/);
   await retirar();
   await vaciarCola();
-  assert.match(textoCaptura(), /sin_consentimiento/);
+  assert.match(textoCaptura(), /Registro desactivado/);
   assert.doesNotMatch(textoCaptura(), /example\.com/);
 });
 
@@ -141,7 +156,7 @@ test('un snapshot inicial demorado no reemplaza la observación más reciente de
   liberar();
   await vaciarCola();
   assert.doesNotMatch(textoCaptura(), /example\.com/);
-  assert.match(textoCaptura(), /sin_dominio_autorizado/);
+  assert.match(textoCaptura(), /Esperando un sitio autorizado/);
 });
 
 test('la limpieza de A conserva permisos de B mientras su aceptación está pendiente', async () => {
@@ -157,9 +172,7 @@ test('la limpieza de A conserva permisos de B mientras su aceptación está pend
     solicitud.origins.forEach(origen => permisos.add(origen));
     confirmarNueva = () => resolve(true);
   });
-  document.querySelector('#dominios').value = 'nuevo.com';
-  document.querySelector('#consentimiento').checked = true;
-  const nueva = aceptar();
+  const nueva = aceptar(['nuevo.com']);
   await vaciarCola();
   await concederAnterior();
   await anterior;
@@ -192,9 +205,7 @@ test('una limpieza antigua en vuelo termina antes de pedir los permisos de B', a
   const concesion = concederAnterior();
   await limpiando;
   api.permissions.request = solicitar;
-  document.querySelector('#dominios').value = 'nuevo.com';
-  document.querySelector('#consentimiento').checked = true;
-  const nueva = aceptar();
+  const nueva = aceptar(['nuevo.com']);
   await vaciarCola();
   const concedidoAntesDeRegistrar = permisos.has('https://nuevo.com/*');
   liberar();
@@ -222,14 +233,11 @@ test('una retirada lenta no desmarca ni borra una selección posterior', async (
   };
   const retirada = retirar();
   await limpiando;
-  document.querySelector('#dominios').value = 'nuevo.com';
-  document.querySelector('#consentimiento').checked = true;
-  const preparada = document.querySelector('#dominios').input();
+  const preparada = actualizarCuenta(['nuevo.com']);
   liberar();
   await Promise.all([retirada, preparada]);
   await vaciarCola();
-  assert.equal(document.querySelector('#consentimiento').checked, true);
-  assert.equal(document.querySelector('#dominios').value, 'nuevo.com');
+  assert.match(document.querySelector('#lista-suscripciones').children[0].children[1].textContent, /nuevo\.com/);
   await document.querySelector('#configuracion').submit({ preventDefault() {} });
   await vaciarCola();
   assert.deepEqual(almacen.configuracion.dominios, ['nuevo.com']);
@@ -263,14 +271,11 @@ test('el worker integrado conserva foco, idle y bloqueo sin reactivar una retira
 
 test('retirar sustituye mensajes de preparación y autorización confirmadas', async () => {
   await cargar();
-  await document.querySelector('#dominios').input();
-  assert.match(document.querySelector('#estado').textContent, /Revisa/);
+  assert.equal(document.querySelector('#autorizar').disabled, false);
   await retirar();
   assert.equal(document.querySelector('#estado').textContent, 'Consentimiento retirado y pendientes descartados.');
-  document.querySelector('#dominios').value = 'example.com';
-  document.querySelector('#consentimiento').checked = true;
   await aceptar();
-  assert.match(document.querySelector('#estado').textContent, /Dominios autorizados/);
+  assert.match(document.querySelector('#estado').textContent, /Registro de uso activado/);
   await retirar();
   assert.equal(document.querySelector('#estado').textContent, 'Consentimiento retirado y pendientes descartados.');
 });
@@ -315,7 +320,6 @@ test('el motor integrado excluye siete segundos sin foco y conserva la asociaci�
   Date.now = () => instante;
   const id = '21e0cc35-c621-42f0-81c2-59d68cfb899e';
   try {
-    document.querySelector('#asociaciones').value = `example.com=${id}`;
     await aceptar();
     await vaciarCola();
     const sesionId = almacen.configuracion.sesionId;
@@ -342,15 +346,14 @@ test('el motor integrado excluye siete segundos sin foco y conserva la asociaci�
     assert.equal(almacen.configuracion.asociaciones['example.com'], id);
     assert.equal(almacen.medicion.tramo.suscripcionId, id);
     instante = 13000;
-    document.querySelector('#asociaciones').value = 'example.com=31e0cc35-c621-42f0-81c2-59d68cfb899e';
-    await document.querySelector('#asociaciones').input();
+    await actualizarCuenta(['example.com'], '31e0cc35-c621-42f0-81c2-59d68cfb899e');
     await document.querySelector('#configuracion').submit({ preventDefault() {} });
     await vaciarCola();
     assert.equal(almacen.configuracion.sesionId, sesionId);
     assert.equal(almacen.medicion.sesiones.at(-1).suscripcionId, id);
     assert.equal(almacen.medicion.tramo.suscripcionId, '31e0cc35-c621-42f0-81c2-59d68cfb899e');
     assert.equal(almacen.medicion.tramo.inicio, 13000);
-    assert.deepEqual(JSON.parse(document.querySelector('#minutos').textContent), { 'example.com': 0.1 });
+    assert.equal(document.querySelector('#minutos').textContent, '0,1 min en esta sesión');
   } finally { Date.now = reloj; }
 });
 
@@ -408,7 +411,7 @@ test('un error real del worker corta el tramo antes de recuperar actividad', asy
     api.tabs.query = consultar;
     api.alarms.onAlarm.emitir({ name: 'observar-uso' });
     await vaciarCola();
-    assert.deepEqual(JSON.parse(document.querySelector('#minutos').textContent), {});
+    assert.equal(document.querySelector('#minutos').textContent, '');
   } finally { Date.now = reloj; }
 });
 
@@ -416,7 +419,7 @@ test('navegar sin URL en el evento deja de mostrar A antes de terminar la carga 
   const { api, almacen } = await cargar();
   await aceptar();
   await vaciarCola();
-  assert.match(textoCaptura(), /activo example.com/);
+  assert.match(textoCaptura(), /Registrando uso · example\.com/);
   let actual = [{ active: true }]; // Chrome oculta la URL de B porque no tiene permiso.
   api.tabs.query = async () => actual;
   api.tabs.onUpdated.emitir(7, { status: 'loading' }, { id: 7, active: true });
@@ -427,7 +430,7 @@ test('navegar sin URL en el evento deja de mostrar A antes de terminar la carga 
   api.tabs.onUpdated.emitir(7, { status: 'loading' }, { id: 7, active: true });
   await vaciarCola();
   assert.equal(almacen.observacion.dominio, 'example.com');
-  assert.match(textoCaptura(), /activo example.com/);
+  assert.match(textoCaptura(), /Registrando uso · example\.com/);
   assert.deepEqual([...almacen.configuracion.dominios], ['example.com']);
 });
 
@@ -490,8 +493,7 @@ test('una reconsulta superada no atribuye B a la hora anterior de A al reanudar'
   Date.now = () => instante;
   let liberar;
   try {
-    document.querySelector('#dominios').value = 'example.com\notro.com';
-    await aceptar();
+    await aceptar(['example.com', 'otro.com']);
     await vaciarCola();
     let dominio = 'example.com';
     let avisar;
@@ -642,4 +644,24 @@ test('un error superado mientras lee la medición no borra tiempo previo a la pa
     assert.deepEqual(estados.map(o => [o.estado, o.observadoEn]), [['sin_foco', 2000]]);
     assert.deepEqual(almacen.medicion.sesiones.map(s => [s.inicio, s.fin]), [[0, 2000]]);
   } finally { liberar?.(); Date.now = reloj; }
+});
+
+test('carga nombres y dominios de la cuenta sin activar suscripciones ambiguas o sin dominio', async () => {
+  const { almacen, permisos } = await cargar();
+  suscripciones = [
+    { id: idSuscripcion, nombre: 'Servicio principal', dominio_uso: 'example.com' },
+    { id: '31e0cc35-c621-42f0-81c2-59d68cfb899e', nombre: 'Servicio sin configurar' },
+    { id: '41e0cc35-c621-42f0-81c2-59d68cfb899e', nombre: 'Duplicada A', dominio_uso: 'otro.com' },
+    { id: '51e0cc35-c621-42f0-81c2-59d68cfb899e', nombre: 'Duplicada B', dominio_uso: 'otro.com' },
+    { id: '61e0cc35-c621-42f0-81c2-59d68cfb899e', nombre: 'Cancelada', dominio_uso: 'cancelada.com', estado: 'cancelado' },
+  ];
+  await document.querySelector('#recargar').click();
+  const filas = document.querySelector('#lista-suscripciones').children;
+  assert.equal(filas.length, 5);
+  assert.equal(filas[0].children[0].textContent, 'Servicio principal');
+  assert.equal(filas[1].children[1].textContent, 'Sin dominio configurado');
+  assert.deepEqual([...permisos], []);
+  await enviarAutorizacion();
+  assert.deepEqual(almacen.configuracion.asociaciones, { 'example.com': idSuscripcion });
+  assert.deepEqual([...permisos], ['https://example.com/*']);
 });

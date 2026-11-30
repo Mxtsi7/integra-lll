@@ -29,6 +29,7 @@ it('conecta login, consentimiento, ventana corregible y reintento durable tras r
   const token = `a.${btoa(JSON.stringify({ user_id: 42, organizacion_id: 'org-A', sid: 'sesion-A' }))}.b`;
   const hechos: unknown[] = [];
   let sinRed = true;
+  let dominio = 'example.com';
   let esperarRed: (() => Promise<void>) | undefined;
   const fetcher = vi.fn(async (url: string, opciones?: RequestInit) => {
     let respuesta: unknown;
@@ -42,7 +43,9 @@ it('conecta login, consentimiento, ventana corregible y reintento durable tras r
       if (sinRed) throw new TypeError('sin red');
       if (esperarRed) await esperarRed();
       respuesta = { event_id: cuerpo.event_id, suscripcion_id: id, estado: 'duplicado', recibido_en: new Date(ahora).toISOString() };
-    } else if (url.endsWith(`/suscripciones/${id}/`)) respuesta = { id, nombre: 'Servicio', monto: '1000' };
+    } else if (url.includes('/suscripciones/?')) respuesta = {
+      results: [{ id, nombre: 'Servicio', monto: '1000', dominio_uso: dominio }], next: null,
+    };
     else throw new Error('Ruta inesperada: ' + url);
     return new Response(JSON.stringify(respuesta), { status: 200 });
   });
@@ -114,5 +117,11 @@ it('conecta login, consentimiento, ventana corregible y reintento durable tras r
   await reiniciado.mensaje({ tipo: 'sincronizar' }, controlador);
   expect(sesion.datos.sincronizacion).toEqual([expect.objectContaining({ fase: 'pausado', pendientes: 0,
     error: null, ultimoEnvio: new Date(ahora).toISOString() })]);
+  dominio = 'nuevo.com';
+  expect(await reiniciado.mensaje({ tipo: 'estado_cuenta' }, controlador)).toEqual({
+    ok: true, conectado: true, suscripciones: [{ id, nombre: 'Servicio', dominio_uso: 'nuevo.com' }],
+  });
+  await expect(reiniciado.mensaje({ tipo: 'reanudar' }, controlador)).rejects.toThrow(/asociaciones cambiaron/i);
+  expect(sesion.datos.configuracion).toMatchObject({ pausado: true });
   expect(Object.values(local.datos).every(v => !String(v).includes('access_token'))).toBe(true);
 });
