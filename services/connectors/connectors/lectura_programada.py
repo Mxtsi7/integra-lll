@@ -206,7 +206,7 @@ def leer_cuenta(cuenta_id, *, cadena=None, ahora=None) -> dict:
         return {"omitida": motivo}
 
     lector = LECTORES[cuenta.proveedor]
-    estado = {"importacion": None, "paginas": 0, "mensajes": 0}
+    estado = {"importacion": None, "paginas": 0, "mensajes": 0, "descartada": False}
 
     def procesar(pagina):
         # S3-FE-20, punto 3: con la cuenta tomada, en la misma transacción
@@ -240,7 +240,10 @@ def leer_cuenta(cuenta_id, *, cadena=None, ahora=None) -> dict:
                 raise
             estado["paginas"] += 1
             estado["mensajes"] += resultado.mensajes
-            if resultado.corrida_terminada or resultado.descartado:
+            if resultado.descartado:
+                estado["descartada"] = True
+                break
+            if resultado.corrida_terminada:
                 break
     except ErrorTransitorio as error:
         espera = espera_para(intento, error)
@@ -267,6 +270,16 @@ def leer_cuenta(cuenta_id, *, cadena=None, ahora=None) -> dict:
         return {"omitida": getattr(error, "codigo", "cuenta_desconectada"), **_resumen(estado)}
     finally:
         _cerrar_importacion(estado["importacion"], timezone.now())
+
+    if estado["descartada"]:
+        # ── Otra tarea movió el cursor mientras esta leía (revisión de #252) ──
+        # Desde que la primera lectura sale al conectar, puede coincidir con
+        # la de Beat. La que llega tarde descarta su página, y NO sabe cómo
+        # terminó la otra: si esa recibió un 429 y dejó su reintento anotado,
+        # marcar `al_dia` acá le borraba la cadena, el contador de fallos y
+        # la hora del próximo intento. El estado de lectura es de la tarea que
+        # avanzó; esta termina sin tocarlo.
+        return {"omitida": "otra_lectura_en_curso", **_resumen(estado)}
 
     _anotar(cuenta, estado_lectura=AvanceDeLectura.EstadoLectura.AL_DIA, fallos_seguidos=0,
             proximo_intento_en=None, cadena_de_reintento=None)
