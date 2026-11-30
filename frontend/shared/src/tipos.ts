@@ -27,6 +27,8 @@ export interface Suscripcion {
   id: string;
   /** El proveedor tal como lo ve el usuario: Netflix, Spotify, el gimnasio. */
   nombre: string;
+  /** Dominio HTTPS exacto para medir uso en el navegador. */
+  dominio_uso?: string;
   /** Valor esperado del próximo cobro. Siempre mayor que cero (RF-06). */
   monto: number;
   moneda: Moneda;

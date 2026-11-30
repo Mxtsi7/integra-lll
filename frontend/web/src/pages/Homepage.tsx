@@ -486,6 +486,7 @@ export const Homepage: React.FC = () => {
     try {
       const actualizada = await actualizarSuscripcion(data.id, {
         nombre: data.nombre.trim(),
+        ...(data.dominioUso !== undefined ? { dominio_uso: data.dominioUso.trim() } : {}),
         monto,
         moneda: data.moneda,
         frecuencia: data.frecuencia,
@@ -502,7 +503,8 @@ export const Homepage: React.FC = () => {
       continuarNavegacionPendiente();
       setEditando(null);
     } catch (err) {
-      setEditError(mensajeDeError(err, "No pudimos guardar los cambios. Intenta de nuevo."));
+      const dominio = err instanceof ErrorDeApi ? err.campos?.dominio_uso : undefined;
+      setEditError(dominio?.[0] ?? mensajeDeError(err, "No pudimos guardar los cambios. Intenta de nuevo."));
     } finally {
       setIsSavingEdit(false);
     }
