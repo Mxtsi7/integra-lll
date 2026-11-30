@@ -29,11 +29,13 @@ IA_MAX_LLAMADAS_MES = env.int("IA_MAX_LLAMADAS_MES", default=MAX_LLAMADAS_MES)
 IA_MAX_INTENTOS_PDF_DIA = env.int("IA_MAX_INTENTOS_PDF_DIA", default=MAX_INTENTOS_PDF_DIA)
 IA_MAX_LLAMADAS_SIMULTANEAS = env.int("IA_MAX_LLAMADAS_SIMULTANEAS", default=MAX_LLAMADAS_SIMULTANEAS)
 
-# VI-22: proveedor externo. Sin clave el endpoint degrada con la respuesta
-# local; nunca se cae con 500. El modelo es configurable para poder bajarlo
-# de gama sin tocar el código.
-ANTHROPIC_API_KEY = env("ANTHROPIC_API_KEY", default="")
-IA_MODELO = env("IA_MODELO", default="claude-3-5-haiku-latest")
+# VI-22: proveedor externo, Gemini. Sin clave el endpoint degrada con la
+# respuesta local; nunca se cae con 500. El modelo es configurable para poder
+# cambiarlo sin tocar el código. Tiene que responder dentro de
+# IA_TIMEOUT_SEGUNDOS (3,5 s como máximo): por eso un modelo Flash-Lite, que
+# razona lo mínimo por defecto.
+GEMINI_API_KEY = env("GEMINI_API_KEY", default="")
+IA_MODELO = env("IA_MODELO", default="gemini-3.5-flash-lite")
 IA_MAX_TOKENS = env.int("IA_MAX_TOKENS", default=512)
 # URL pública del gateway para el cliente de VI-24 (CLI / jobs).
 ASISTENTE_URL = env("ASISTENTE_URL", default="http://localhost:8000/api")

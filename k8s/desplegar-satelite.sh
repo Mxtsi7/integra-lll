@@ -144,6 +144,17 @@ for secreto in $REQUERIDOS; do
   }
 done
 kubectl get configmap ojoalgasto -n "$NS_NUCLEO" >/dev/null
+# La clave de Gemini (analytics) es opcional, pero no poder leerla no es lo
+# mismo que no tenerla. Con --ignore-not-found, «no existe» sale vacío y bien;
+# cualquier otro fallo (Forbidden, sin conexión) detiene el despliegue acá,
+# antes de copiar o aplicar nada, con el error de kubectl a la vista.
+SECRETO_IA=""
+if [ "$SERVICIO" = "analytics" ]; then
+  SECRETO_IA="$(kubectl get secret ojoalgasto-ia -n "$NS_NUCLEO" -o name --ignore-not-found)" || {
+    echo "No se pudo leer el Secret ojoalgasto-ia en $NS_NUCLEO (ver el error de kubectl): se detiene el despliegue de analytics." >&2
+    exit 1
+  }
+fi
 
 if [ "${SOLO_APLICAR:-0}" != "1" ] && [ "${SOLO_ENSAYAR:-0}" != "1" ]; then
   echo "── construyendo y publicando la imagen ──"
@@ -246,6 +257,17 @@ if [ "$SERVICIO" = "connectors" ]; then
     trasladar_secreto ojoalgasto-conectores OAUTH_GMAIL_CLIENT_ID,OAUTH_GMAIL_CLIENT_SECRET,OAUTH_OUTLOOK_CLIENT_ID,OAUTH_OUTLOOK_CLIENT_SECRET
   else
     echo "   ojoalgasto-conectores: no existe en $NS_NUCLEO; no se podrán conectar cuentas de correo (k8s/README.md)" >&2
+  fi
+fi
+# La clave de Gemini también va aparte y es opcional: sin ella analytics
+# funciona, pero el asistente responde con el resumen automático. Se leyó al
+# comprobar el núcleo; si no está ahí no se toca la del satélite, por si se
+# creó directamente en él.
+if [ "$SERVICIO" = "analytics" ]; then
+  if [ -n "$SECRETO_IA" ]; then
+    trasladar_secreto ojoalgasto-ia GEMINI_API_KEY
+  else
+    echo "   ojoalgasto-ia: no existe en $NS_NUCLEO; el asistente responderá con el resumen automático" >&2
   fi
 fi
 # S3-FE-21: lo que usan SOLO los Jobs de alertas (el secreto del directorio y

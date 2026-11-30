@@ -55,7 +55,7 @@ EXPO_PUBLIC_API_URL=http://192.168.1.20:8000/api
 `EXPO_PUBLIC_*` se incrusta en el bundle que se instala en el teléfono:
 cualquiera puede leerlo. Por eso en ese archivo **no** van:
 
-- `ANTHROPIC_API_KEY` ni claves de proveedores;
+- `GEMINI_API_KEY` ni claves de proveedores;
 - `SECRET_KEY`, `JWT_SECRET` ni contraseñas de base;
 - credenciales OAuth, tokens ni `usuario:contraseña@host`.
 

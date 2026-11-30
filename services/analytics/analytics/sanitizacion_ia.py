@@ -314,11 +314,15 @@ class _Contexto:
 
     def __init__(self) -> None:
         self.alias_servicios: dict[str, str] = {}
+        # Al revés: el nombre que se ve detrás de cada alias. Nunca va al proveedor.
+        self.nombres: dict[str, str] = {}
 
     def alias(self, valor: str) -> str:
         clave = valor.strip().casefold()
         if clave not in self.alias_servicios:
-            self.alias_servicios[clave] = f"servicio_{len(self.alias_servicios) + 1}"
+            alias = f"servicio_{len(self.alias_servicios) + 1}"
+            self.alias_servicios[clave] = alias
+            self.nombres[alias] = _limpiar_control(valor)[:MAX_TEXTO]
         return self.alias_servicios[clave]
 
 
@@ -461,6 +465,19 @@ def sanitizar_contexto_asistente(contexto: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(contexto, Mapping):
         return {}
     return _sanitizar_mapa(contexto, _Contexto())
+
+
+def nombres_de_los_alias(contexto: Mapping[str, Any]) -> dict[str, str]:
+    """El nombre real detrás de cada alias (``servicio_1`` → ``Netflix``).
+
+    Recorre el contexto igual que `sanitizar_contexto_asistente`, así que da los
+    mismos alias. Sirve para devolver los nombres en la respuesta a la
+    organización dueña de los datos; nunca se manda al proveedor.
+    """
+    estado = _Contexto()
+    if isinstance(contexto, Mapping):
+        _sanitizar_mapa(contexto, estado)
+    return dict(estado.nombres)
 
 
 def construir_payload_asistente(

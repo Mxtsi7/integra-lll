@@ -132,7 +132,7 @@ Reglas:
 
 - `JWT_SECRET` debe ser **idéntico** en `auth` y `gateway`; ambos leen el mismo
   `.env`, así que no se duplica.
-- `ANTHROPIC_API_KEY` puede quedar vacía: Analytics degrada a un resumen local
+- `GEMINI_API_KEY` puede quedar vacía: Analytics degrada a un resumen local
   en vez de fallar. Si se pone una clave real, vive sólo en este `.env`.
 - `CLAVES_CIFRADO` es para cifrar tokens de conectores. Se puede dejar vacía en
   desarrollo local; el servicio lo indica al conectar OAuth.

@@ -46,8 +46,8 @@ tandas:
       API y consumidor de solapamientos en un pod, en el namespace de
       NS_ANALYTICS (k8s/tandas/analytics.yaml). Elegir un flujo cuyas
       dependencias estén presentes; no simular una ausente para declarar
-      éxito: sin ANTHROPIC_API_KEY lo que usa IA no responde.
+      éxito: sin GEMINI_API_KEY lo que usa IA no responde.
     pausar: []
     extra: ["k8s/tandas/analytics.yaml"]
     faltan:
-      - "ANTHROPIC_API_KEY en un Secret, para el asistente y las explicaciones con IA"
+      - "GEMINI_API_KEY en el Secret ojoalgasto-ia, para el asistente con IA"
