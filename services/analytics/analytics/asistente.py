@@ -26,6 +26,7 @@ import logging
 import re
 import socket
 import ssl
+import threading
 import time
 import unicodedata
 from datetime import date
@@ -489,55 +490,133 @@ def _contexto_tls() -> ssl.SSLContext:
     return ssl.create_default_context(cafile=certifi.where())
 
 
+def _direcciones(host: str, puerto: int) -> list:
+    """Las direcciones del servidor. Aparte, para poder simular un DNS lento."""
+    return socket.getaddrinfo(host, puerto, type=socket.SOCK_STREAM)
+
+
+class _Transporte:
+    """El socket de una consulta, para que quien espera pueda cortarlo al vencer el plazo."""
+
+    def __init__(self) -> None:
+        self._cerrojo = threading.Lock()
+        self._cancelada = False
+        self._socket: socket.socket | None = None
+
+    def registrar(self, sock: socket.socket) -> None:
+        """Lo llama el hilo de la consulta antes de cada paso que bloquea.
+
+        Si la consulta ya se canceló (por ejemplo, el DNS contestó tarde), cierra
+        el socket y corta: no se abre una conexión que nadie va a esperar.
+        """
+        with self._cerrojo:
+            if not self._cancelada:
+                self._socket = sock
+                return
+        sock.close()
+        raise TimeoutError("Gemini no respondió dentro del plazo")
+
+    def cortar(self) -> None:
+        """Lo llama quien espera, al vencer el plazo.
+
+        Solo shutdown, saltándose la capa TLS: despierta al hilo en cualquier
+        lectura o escritura. Cerrar el socket le toca al hilo, que es quien lo usa.
+        """
+        with self._cerrojo:
+            self._cancelada = True
+            sock = self._socket
+        if sock is not None:
+            try:
+                socket.socket.shutdown(sock, socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+
 def _post_con_plazo(url: str, cabeceras: dict[str, str], cuerpo: bytes, plazo: float) -> tuple[int, bytes]:
     """POST con un plazo para la llamada entera. Devuelve el código HTTP y el cuerpo.
 
-    El timeout de `requests` vale para cada espera de lectura, no para el total:
-    un cuerpo que llega por partes podía pasar del plazo y aceptarse igual. Acá,
-    antes de enviar, de leer las cabeceras y de cada lectura del cuerpo, el socket
-    espera solo lo que queda; al agotarse, la conexión se cierra y se lanza
-    TimeoutError. No cubre la resolución DNS ni cabeceras que lleguen de a una línea.
+    La consulta corre en un hilo y quien llama espera como mucho `plazo`. Al
+    vencer corta la conexión, lo que despierta al hilo donde esté (conexión,
+    TLS, cabeceras o cuerpo), y lanza TimeoutError. Esperar solo lo que queda en
+    cada lectura no alcanzaba: http.client lee varias cabeceras seguidas sin
+    volver a mirar el reloj. Un DNS lento no se puede interrumpir: quien llama
+    vuelve a tiempo y la conexión ya no se abre, pero el hilo sigue hasta que el
+    resolvedor contesta.
     """
     limite = time.monotonic() + plazo
-    partes = urlsplit(url)
-    if partes.scheme == "https":
-        conexion = http.client.HTTPSConnection(partes.hostname, partes.port, timeout=plazo, context=_contexto_tls())
-    else:
-        conexion = http.client.HTTPConnection(partes.hostname, partes.port, timeout=plazo)
-    respuesta = None
-    try:
-        conexion.connect()
-        # Se guarda ahora: con una respuesta que cierra la conexión, getresponse()
-        # suelta `conexion.sock` y lo que se le hiciera después no tendría efecto.
-        sock = conexion.sock
+    transporte = _Transporte()
+    resultado: dict = {}
 
-        def esperar_solo_lo_que_queda():
-            queda = limite - time.monotonic()
-            if queda <= 0:
-                raise TimeoutError("Gemini no respondió dentro del plazo")
-            sock.settimeout(queda)
+    def queda() -> float:
+        restante = limite - time.monotonic()
+        if restante <= 0:
+            raise TimeoutError("Gemini no respondió dentro del plazo")
+        return restante
 
-        esperar_solo_lo_que_queda()
-        conexion.request("POST", f"{partes.path}?{partes.query}" if partes.query else partes.path,
-                         body=cuerpo, headers=cabeceras)
-        esperar_solo_lo_que_queda()
-        respuesta = conexion.getresponse()
-        leido = bytearray()
-        # Al terminar el cuerpo, http.client cierra la respuesta (y el socket, si
-        # la conexión no sigue abierta): ahí ya no hay nada que esperar.
-        while not respuesta.isclosed():
-            esperar_solo_lo_que_queda()
-            trozo = respuesta.read1(65536)
-            if not trozo:
-                break
-            leido += trozo
-        return respuesta.status, bytes(leido)
-    except socket.timeout as exc:
-        raise TimeoutError("Gemini no respondió dentro del plazo") from exc
-    finally:
-        if respuesta is not None:
-            respuesta.close()
-        conexion.close()
+    def consultar() -> None:
+        partes = urlsplit(url)
+        https = partes.scheme == "https"
+        puerto = partes.port or (443 if https else 80)
+        sock = conexion = respuesta = None
+        try:
+            sock = _conectar(partes.hostname, puerto, transporte, queda)
+            if https:
+                sock = _contexto_tls().wrap_socket(
+                    sock, server_hostname=partes.hostname, do_handshake_on_connect=False
+                )
+                transporte.registrar(sock)
+                sock.settimeout(queda())
+                sock.do_handshake()
+                conexion = http.client.HTTPSConnection(partes.hostname, puerto, context=_contexto_tls())
+            else:
+                conexion = http.client.HTTPConnection(partes.hostname, puerto)
+            conexion.sock = sock  # ya conectado: http.client no abre otro
+            sock.settimeout(queda())
+            conexion.request("POST", f"{partes.path}?{partes.query}" if partes.query else partes.path,
+                             body=cuerpo, headers=cabeceras)
+            sock.settimeout(queda())
+            respuesta = conexion.getresponse()
+            sock.settimeout(queda())
+            resultado["respuesta"] = (respuesta.status, respuesta.read())
+        except BaseException as error:  # noqa: BLE001 - se entrega a quien espera
+            resultado["error"] = error
+        finally:
+            if respuesta is not None:
+                respuesta.close()
+            if conexion is not None:
+                conexion.close()
+            if sock is not None:
+                sock.close()
+
+    hilo = threading.Thread(target=consultar, name="consulta-gemini", daemon=True)
+    hilo.start()
+    hilo.join(plazo)
+    if hilo.is_alive():
+        transporte.cortar()
+        raise TimeoutError("Gemini no respondió dentro del plazo")
+    if "error" in resultado:
+        raise resultado["error"]
+    return resultado["respuesta"]
+
+
+def _conectar(host: str, puerto: int, transporte: _Transporte, queda) -> socket.socket:
+    """Abre la conexión TCP con la primera dirección que conteste, dentro del plazo."""
+    ultimo_error: OSError | None = None
+    for familia, tipo, proto, _, destino in _direcciones(host, puerto):
+        sock = socket.socket(familia, tipo, proto)
+        transporte.registrar(sock)
+        try:
+            # shutdown no corta un connect en curso: lo acota el tiempo que queda.
+            sock.settimeout(queda())
+            sock.connect(destino)
+            return sock
+        except TimeoutError:
+            sock.close()
+            raise
+        except OSError as error:
+            sock.close()
+            ultimo_error = error
+    raise ultimo_error or OSError(f"No hay direcciones para {host}")
 
 
 def _texto_plano(texto: str) -> str:

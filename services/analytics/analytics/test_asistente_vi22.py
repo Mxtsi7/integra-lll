@@ -685,12 +685,23 @@ class _GeminiLocal(http.server.BaseHTTPRequestHandler):
             {"ruta": self.path, "clave": self.headers.get("x-goog-api-key")}
         )
         cuerpo = json.dumps(servidor.cuerpo).encode("utf-8")
+        # Se escribe a mano: send_header junta todo hasta end_headers y no podría
+        # mandar las cabeceras de a una.
+        lineas = [
+            b"HTTP/1.1 200 OK",
+            b"Content-Type: application/json",
+            f"Content-Length: {len(cuerpo)}".encode(),
+            b"Connection: close",
+        ] + [f"X-Relleno-{n}: {n}".encode() for n in range(servidor.cabeceras_de_relleno)]
+        self.close_connection = True
         try:
             time.sleep(servidor.antes_de_cabeceras)
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(cuerpo)))
-            self.end_headers()
+            for linea in lineas:
+                self.wfile.write(linea + b"\r\n")
+                self.wfile.flush()
+                time.sleep(servidor.pausa_entre_cabeceras)
+            self.wfile.write(b"\r\n")
+            self.wfile.flush()
             tamano = -(-len(cuerpo) // servidor.partes)
             for inicio in range(0, len(cuerpo), tamano):
                 self.wfile.write(cuerpo[inicio : inicio + tamano])
@@ -721,6 +732,8 @@ class PlazoTotalGeminiTests(TestCase):
             "candidates": [{"content": {"parts": [{"text": "Revisa el streaming."}]}}]
         }
         servidor.antes_de_cabeceras = 0
+        servidor.pausa_entre_cabeceras = 0
+        servidor.cabeceras_de_relleno = 0
         servidor.partes = 1
         servidor.pausa = 0
         threading.Thread(target=servidor.serve_forever, daemon=True).start()
@@ -791,3 +804,65 @@ class PlazoTotalGeminiTests(TestCase):
         from analytics.asistente import _contexto_tls
 
         self.assertIs(_contexto_tls(), _contexto_tls())
+
+    def esperar_que_termine_la_consulta(self, segundos):
+        """True si el hilo de la consulta terminó antes de `segundos`."""
+        limite = time.monotonic() + segundos
+        while time.monotonic() < limite:
+            if not any(h.name == "consulta-gemini" and h.is_alive() for h in threading.enumerate()):
+                return True
+            time.sleep(0.02)
+        return False
+
+    def test_cabeceras_que_llegan_de_a_una_degradan_por_timeout_a_tiempo(self):
+        # La reproducción de la segunda revisión: cada línea llega antes del
+        # plazo, pero el bloque entero no (14 líneas cada 0,2 s, casi 3 s).
+        from analytics.politica_ia import PoliticaIA
+
+        self.servidor.pausa_entre_cabeceras, self.servidor.cabeceras_de_relleno = 0.2, 10
+        crear_uso(nombre="Streaming")
+
+        with patch(
+            "analytics.views._politica_ia",
+            return_value=PoliticaIA(timeout=self.PLAZO, simultaneas=1),
+        ):
+            inicio = time.monotonic()
+            respuesta = pedir(self.client)
+            duracion = time.monotonic() - inicio
+
+        cuerpo = respuesta.json()
+        self.assertEqual(cuerpo["estado"], "degradado")
+        self.assertEqual(cuerpo["motivo"], "timeout")
+        self.assertIn("resumen con IA no está disponible", cuerpo["respuesta"])
+        self.assertLess(duracion, self.PLAZO + 0.5)
+
+    def test_al_vencer_se_corta_la_conexion_y_no_queda_la_consulta_abierta(self):
+        # El servidor seguiría mandando cabeceras casi 3 s: si solo se dejara de
+        # esperar, la consulta seguiría abierta todo ese rato.
+        self.servidor.pausa_entre_cabeceras, self.servidor.cabeceras_de_relleno = 0.2, 10
+
+        inicio = time.monotonic()
+        with self.assertRaises(TimeoutError):
+            self.consultar()
+
+        self.assertLess(time.monotonic() - inicio, self.PLAZO + 0.5)
+        self.assertTrue(self.esperar_que_termine_la_consulta(0.5))
+
+    def test_un_dns_lento_no_pasa_del_plazo_ni_conecta_despues(self):
+        import analytics.asistente as asistente
+
+        resolver = asistente._direcciones
+
+        def resolver_lento(host, puerto):
+            time.sleep(1.0)
+            return resolver(host, puerto)
+
+        with patch("analytics.asistente._direcciones", side_effect=resolver_lento):
+            inicio = time.monotonic()
+            with self.assertRaises(TimeoutError):
+                self.consultar()
+            self.assertLess(time.monotonic() - inicio, self.PLAZO + 0.5)
+            # Cuando el DNS contesta, la consulta ya se canceló: no abre la conexión.
+            self.assertTrue(self.esperar_que_termine_la_consulta(2.0))
+
+        self.assertEqual(self.servidor.recibido, [])
