@@ -86,6 +86,28 @@ administradora de PostgreSQL, el secreto de los JWT, las claves de cifrado de
 los conectores ni la cuenta de correo. Lo que cruza lo puede leer el dueño del
 namespace satélite: es un integrante del equipo, pero conviene saberlo.
 
+**Cada servicio con su propia configuración.** En el núcleo todos leen el
+ConfigMap y el Secret `ojoalgasto`. En el satélite, cada servicio los recibe
+como `ojoalgasto-<servicio>`, y el guion reescribe hacia ese nombre las
+referencias de sus manifiestos (los archivos de `tandas/` no cambian, porque
+también se aplican en el núcleo). Es porque dos servicios pueden compartir el
+namespace (hoy connectors y analytics, en `student-casolis`): con un solo
+`ojoalgasto`, cada uno lo aplicaba con sus claves y `kubectl apply` borraba las
+del otro. El 29-11-2026 desplegar analytics le quitó a connectors su
+`CLAVES_CIFRADO`; el worker siguió vivo con su entorno viejo, pero un reinicio
+lo habría dejado en `CreateContainerConfigError`.
+
+El `ojoalgasto` compartido de antes **no se borra solo**: los pods que todavía
+no se redesplegaron lo siguen leyendo. Cuando todos los servicios de un
+satélite ya corren con el guion nuevo, se puede quitar. Antes de hacerlo hay que
+comprobar que ningún pod lo referencia: si este comando no imprime nada, se
+puede borrar.
+
+```bash
+kubectl get deploy,cronjob -n <satélite> -o yaml | grep -n "name: ojoalgasto$"
+kubectl delete secret,configmap ojoalgasto -n <satélite>
+```
+
 **Permisos.** Quien despliega necesita escribir en los dos namespaces. El dueño
 del satélite lo concede una vez, con su cuenta:
 

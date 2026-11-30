@@ -27,14 +27,24 @@ cd "$RAIZ"
 
 SERVICIO="${1:-}"
 # Por servicio: puerto, clave de reparto, qué claves del Secret global lee,
-# si usa RabbitMQ, si tiene un consumidor al que esperar y qué Deployments
-# tienen que quedar arriba antes de apuntar el núcleo.
+# si usa RabbitMQ, si tiene un consumidor al que esperar (y qué línea escribe
+# cuando ya escucha) y qué Deployments tienen que quedar arriba antes de
+# apuntar el núcleo.
+LINEA_CONSUMIDOR="Escuchando "
 case "$SERVICIO" in
   notifications)
     PUERTO=8005; CLAVE_REPARTO=NS_NOTIFICATIONS
     CLAVES_GLOBALES=SECRET_KEY,ELIMINACION_INTERNA_SECRET
     USA_RABBITMQ=1; ESPERA_CONSUMIDOR=1
     DEPLOYMENTS="notifications" ;;
+  analytics)
+    PUERTO=8004; CLAVE_REPARTO=NS_ANALYTICS
+    CLAVES_GLOBALES=SECRET_KEY,ELIMINACION_INTERNA_SECRET
+    # El consumidor de solapamientos va en el mismo pod que la API, como en
+    # notifications. Escribe esta línea después de declarar su topología.
+    USA_RABBITMQ=1; ESPERA_CONSUMIDOR=1
+    LINEA_CONSUMIDOR="Consumiendo solapamientos"
+    DEPLOYMENTS="analytics" ;;
   connectors)
     PUERTO=8003; CLAVE_REPARTO=NS_CONNECTORS
     # CLAVES_CIFRADO cifra los tokens de las cuentas conectadas: solo viaja
@@ -44,8 +54,7 @@ case "$SERVICIO" in
     # consumidor al que esperar; el que las aplica es el de subscriptions.
     USA_RABBITMQ=1; ESPERA_CONSUMIDOR=0
     DEPLOYMENTS="connectors connectors-worker" ;;
-  *) echo "Uso: desplegar-satelite.sh notifications|connectors" >&2
-     echo "(analytics todavía no tiene manifiestos: ver k8s/tandas/perfiles.yaml)" >&2
+  *) echo "Uso: desplegar-satelite.sh notifications|connectors|analytics" >&2
      exit 1 ;;
 esac
 
@@ -151,6 +160,15 @@ for f in "k8s/tandas/$SERVICIO.yaml" "k8s/tandas/alertas-$SERVICIO.yaml" "k8s/ta
   echo "---"
   sed -e "s|$MARCA_IMAGEN|$IMAGEN|g" "$f"
 done > "$MANIFIESTOS"
+# En el satélite, el ConfigMap y el Secret global de cada servicio se llaman
+# `ojoalgasto-<servicio>`. Dos servicios pueden compartir el namespace
+# (connectors y analytics), y con un solo `ojoalgasto` cada despliegue borraba
+# las claves del otro, porque kubectl apply quita lo que ya no declara: el
+# 29-11-2026 desplegar analytics le quitó a connectors su CLAVES_CIFRADO. Los
+# archivos de k8s/tandas/ dicen `ojoalgasto` porque también se aplican en el
+# núcleo; acá se reescriben sus referencias, y el ensayo ya las ve así.
+PROPIO="ojoalgasto-$SERVICIO"
+"$PYTHON" k8s/satelite.py referencias --archivo "$MANIFIESTOS" --servicio "$SERVICIO"
 
 echo "── el estado de los CronJobs que ya existen ──"
 # Un CronJob llega SUSPENDIDO la primera vez (su manifiesto dice
@@ -202,19 +220,22 @@ echo "── configuración y secretos ──"
 # (`postgres` → `postgres.$NS_NUCLEO`) y deja pasar solo las claves nombradas.
 kubectl get configmap ojoalgasto -n "$NS_NUCLEO" -o json \
   | "$PYTHON" k8s/satelite.py configmap --nucleo "$NS_NUCLEO" --satelite "$NS_SATELITE" --servicio "$SERVICIO" \
-  | kubectl apply -n "$NS_SATELITE" -f -
+      --nombre "$PROPIO" \
+  | kubectl apply -n "$NS_SATELITE" -f - >/dev/null
+echo "   configmap ojoalgasto → $PROPIO"
 
+# El tercer argumento, si va, es el nombre que el Secret lleva en el satélite.
 trasladar_secreto() {
   kubectl get secret "$1" -n "$NS_NUCLEO" -o json \
-    | "$PYTHON" k8s/satelite.py secreto --nucleo "$NS_NUCLEO" --claves "$2" \
+    | "$PYTHON" k8s/satelite.py secreto --nucleo "$NS_NUCLEO" --claves "$2" ${3:+--nombre "$3"} \
     | kubectl apply -n "$NS_SATELITE" -f - >/dev/null
-  echo "   $1: $2"
+  echo "   $1${3:+ → $3}: $2"
 }
 trasladar_secreto ghcr .dockerconfigjson
 # Del Secret global solo lo que el servicio lee. Se quedan en el núcleo la
 # clave administradora de PostgreSQL, el secreto de los JWT, las claves de
 # cifrado de los conectores y la cuenta de correo.
-trasladar_secreto ojoalgasto "$CLAVES_GLOBALES"
+trasladar_secreto ojoalgasto "$CLAVES_GLOBALES" "$PROPIO"
 trasladar_secreto "ojoalgasto-bd-$SERVICIO" DATABASE_URL
 [ "$USA_RABBITMQ" = "1" ] && trasladar_secreto ojoalgasto-rabbitmq RABBITMQ_URL
 # Las credenciales OAuth de Google y Microsoft van en un Secret aparte, y son
@@ -269,7 +290,7 @@ echo "── esperando al consumidor ──"
 escuchando=0
 vence=$(( $(date +%s) + PLAZO_CONSUMIDOR + 1 ))
 while :; do
-  if kubectl logs "deployment/$SERVICIO" -n "$NS_SATELITE" -c consumidor --tail=50 2>/dev/null | grep -q "Escuchando "; then
+  if kubectl logs "deployment/$SERVICIO" -n "$NS_SATELITE" -c consumidor --tail=50 2>/dev/null | grep -qF "$LINEA_CONSUMIDOR"; then
     escuchando=1
     break
   fi

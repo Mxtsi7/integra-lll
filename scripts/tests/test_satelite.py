@@ -200,3 +200,78 @@ def test_la_orden_escribe_un_objeto_que_kubectl_puede_aplicar(satelite, monkeypa
     objeto = json.loads(capsys.readouterr().out)
     assert objeto["apiVersion"] == "v1" and objeto["kind"] == "Secret"
     assert "namespace" not in objeto["metadata"]
+
+
+# ── Cada servicio con su propia configuración (revisión de #249) ────────────
+
+def test_con_nombre_el_secreto_y_el_configmap_llegan_con_el_del_servicio(satelite, monkeypatch, capsys):
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(_secreto_global())))
+    satelite.main(["secreto", "--nucleo", NUCLEO, "--claves", "SECRET_KEY", "--nombre", "ojoalgasto-analytics"])
+    assert json.loads(capsys.readouterr().out)["metadata"]["name"] == "ojoalgasto-analytics"
+
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(_configmap_real())))
+    satelite.main(["configmap", "--nucleo", NUCLEO, "--satelite", SATELITE, "--servicio", "analytics",
+                   "--nombre", "ojoalgasto-analytics"])
+    assert json.loads(capsys.readouterr().out)["metadata"]["name"] == "ojoalgasto-analytics"
+
+
+def test_sin_nombre_conservan_el_del_nucleo(satelite):
+    assert satelite.secreto_para_satelite(_secreto_global(), NUCLEO, ["SECRET_KEY"])["metadata"]["name"] \
+        == "ojoalgasto"
+
+
+@pytest.mark.parametrize("archivo", ["notifications.yaml", "alertas-notifications.yaml", "analytics.yaml",
+                                     "connectors.yaml", "worker-connectors.yaml"])
+def test_las_referencias_de_cada_manifiesto_pasan_al_servicio(satelite, archivo):
+    texto = (RAIZ / "k8s/tandas" / archivo).read_text(encoding="utf-8")
+    nuevo = satelite.referencias_propias(texto, "x")
+
+    def refs(contenido):
+        salida = []
+        for doc in yaml.safe_load_all(contenido):
+            for d in _recorrer(doc):
+                for campo in ("configMapRef", "secretKeyRef", "secretRef", "configMapKeyRef"):
+                    if isinstance(d.get(campo), dict):
+                        salida.append(d[campo]["name"])
+        return salida
+
+    antes, despues = refs(texto), refs(nuevo)
+    assert antes and len(antes) == len(despues)
+    assert [n if n != "ojoalgasto" else "ojoalgasto-x" for n in antes] == despues
+    # Fuera de los nombres, nada cambia: ni etiquetas, ni otros Secrets, ni comentarios.
+    assert nuevo.replace("ojoalgasto-x", "ojoalgasto") == texto
+    assert "part-of: ojoalgasto" in nuevo or "part-of: ojoalgasto" not in texto
+
+
+def _recorrer(nodo):
+    if isinstance(nodo, dict):
+        yield nodo
+        for valor in nodo.values():
+            yield from _recorrer(valor)
+    elif isinstance(nodo, list):
+        for valor in nodo:
+            yield from _recorrer(valor)
+
+
+@pytest.mark.parametrize("linea", [
+    "            - secretRef: { name: ojoalgasto }",
+    "                configMapKeyRef: { name: ojoalgasto, key: X }",
+    "                  name: ojoalgasto",
+    '                secretKeyRef: { name: "ojoalgasto", key: X }',
+])
+def test_una_referencia_con_otra_forma_se_rechaza(satelite, linea):
+    """Mejor abortar que dejar un pod leyendo el objeto compartido."""
+    with pytest.raises(satelite.Rechazo, match="forma"):
+        satelite.referencias_propias(f"spec:\n{linea}\n", "x")
+
+
+def test_los_comentarios_y_los_crlf_no_cambian(satelite):
+    texto = "# name: ojoalgasto, en un comentario\r\n  - configMapRef: { name: ojoalgasto }  # name: ojoalgasto\r\n"
+    assert satelite.referencias_propias(texto, "x") == \
+        "# name: ojoalgasto, en un comentario\r\n  - configMapRef: { name: ojoalgasto-x }  # name: ojoalgasto\r\n"
+
+
+@pytest.mark.parametrize("servicio", ["", "Analytics", "a b", "x/y", None])
+def test_un_servicio_invalido_se_rechaza(satelite, servicio):
+    with pytest.raises(satelite.Rechazo):
+        satelite.referencias_propias("", servicio)
