@@ -160,6 +160,15 @@ for f in "k8s/tandas/$SERVICIO.yaml" "k8s/tandas/alertas-$SERVICIO.yaml" "k8s/ta
   echo "---"
   sed -e "s|$MARCA_IMAGEN|$IMAGEN|g" "$f"
 done > "$MANIFIESTOS"
+# En el satélite, el ConfigMap y el Secret global de cada servicio se llaman
+# `ojoalgasto-<servicio>`. Dos servicios pueden compartir el namespace
+# (connectors y analytics), y con un solo `ojoalgasto` cada despliegue borraba
+# las claves del otro, porque kubectl apply quita lo que ya no declara: el
+# 29-11-2026 desplegar analytics le quitó a connectors su CLAVES_CIFRADO. Los
+# archivos de k8s/tandas/ dicen `ojoalgasto` porque también se aplican en el
+# núcleo; acá se reescriben sus referencias, y el ensayo ya las ve así.
+PROPIO="ojoalgasto-$SERVICIO"
+"$PYTHON" k8s/satelite.py referencias --archivo "$MANIFIESTOS" --servicio "$SERVICIO"
 
 echo "── el estado de los CronJobs que ya existen ──"
 # Un CronJob llega SUSPENDIDO la primera vez (su manifiesto dice
@@ -211,19 +220,22 @@ echo "── configuración y secretos ──"
 # (`postgres` → `postgres.$NS_NUCLEO`) y deja pasar solo las claves nombradas.
 kubectl get configmap ojoalgasto -n "$NS_NUCLEO" -o json \
   | "$PYTHON" k8s/satelite.py configmap --nucleo "$NS_NUCLEO" --satelite "$NS_SATELITE" --servicio "$SERVICIO" \
-  | kubectl apply -n "$NS_SATELITE" -f -
+      --nombre "$PROPIO" \
+  | kubectl apply -n "$NS_SATELITE" -f - >/dev/null
+echo "   configmap ojoalgasto → $PROPIO"
 
+# El tercer argumento, si va, es el nombre que el Secret lleva en el satélite.
 trasladar_secreto() {
   kubectl get secret "$1" -n "$NS_NUCLEO" -o json \
-    | "$PYTHON" k8s/satelite.py secreto --nucleo "$NS_NUCLEO" --claves "$2" \
+    | "$PYTHON" k8s/satelite.py secreto --nucleo "$NS_NUCLEO" --claves "$2" ${3:+--nombre "$3"} \
     | kubectl apply -n "$NS_SATELITE" -f - >/dev/null
-  echo "   $1: $2"
+  echo "   $1${3:+ → $3}: $2"
 }
 trasladar_secreto ghcr .dockerconfigjson
 # Del Secret global solo lo que el servicio lee. Se quedan en el núcleo la
 # clave administradora de PostgreSQL, el secreto de los JWT, las claves de
 # cifrado de los conectores y la cuenta de correo.
-trasladar_secreto ojoalgasto "$CLAVES_GLOBALES"
+trasladar_secreto ojoalgasto "$CLAVES_GLOBALES" "$PROPIO"
 trasladar_secreto "ojoalgasto-bd-$SERVICIO" DATABASE_URL
 [ "$USA_RABBITMQ" = "1" ] && trasladar_secreto ojoalgasto-rabbitmq RABBITMQ_URL
 # Las credenciales OAuth de Google y Microsoft van en un Secret aparte, y son

@@ -187,7 +187,7 @@ def test_del_secreto_global_solo_cruza_lo_que_el_servicio_lee():
     de PostgreSQL y el secreto de los JWT no cruzan nunca; las de cifrado,
     solo al servicio que guarda tokens (connectors)."""
     guion = _texto("k8s/desplegar-satelite.sh")
-    assert 'trasladar_secreto ojoalgasto "$CLAVES_GLOBALES"' in guion
+    assert 'trasladar_secreto ojoalgasto "$CLAVES_GLOBALES" "$PROPIO"' in guion
     servicios = _servicios_del_satelite()
     assert set(servicios) == {"notifications", "connectors", "analytics"}
     for nombre, datos in servicios.items():
