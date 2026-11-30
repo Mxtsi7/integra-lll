@@ -397,6 +397,72 @@ class TestCallback:
 
     # ── cancelar ─────────────────────────────────────────────────────
 
+    # ── La primera lectura sale al conectar ──────────────────────────
+
+    def _lecturas(self, monkeypatch, error=None):
+        """Reemplaza el `.delay` de la lectura y devuelve lo que se encoló."""
+        from connectors import views
+
+        encoladas = []
+
+        def delay(cuenta_id):
+            if error is not None:
+                raise error
+            encoladas.append(cuenta_id)
+
+        monkeypatch.setattr(views.leer_cuenta_de_correo, "delay", delay)
+        return encoladas
+
+    def test_conectar_encola_la_primera_lectura_de_esa_cuenta(
+        self, cliente, monkeypatch, django_capture_on_commit_callbacks
+    ):
+        flujo = self._flujo(cliente)
+        canje_falso(monkeypatch)
+        encoladas = self._lecturas(monkeypatch)
+
+        with django_capture_on_commit_callbacks(execute=True):
+            respuesta = self._volver(cliente, flujo, codigo="codigo-de-un-uso")
+
+        assert respuesta.status_code == status.HTTP_200_OK
+        assert encoladas == [str(CuentaConectada.objects.get().pk)]
+
+    def test_la_lectura_no_se_encola_antes_del_commit(self, cliente, monkeypatch):
+        """Sin ejecutar los `on_commit`, nada sale: el worker no puede recibir
+        una cuenta que todavía no existe para él."""
+        flujo = self._flujo(cliente)
+        canje_falso(monkeypatch)
+        encoladas = self._lecturas(monkeypatch)
+
+        respuesta = self._volver(cliente, flujo, codigo="codigo-de-un-uso")
+
+        assert respuesta.status_code == status.HTTP_200_OK
+        assert encoladas == []
+
+    def test_si_el_broker_falla_la_cuenta_igual_queda_conectada(
+        self, cliente, monkeypatch, django_capture_on_commit_callbacks
+    ):
+        flujo = self._flujo(cliente)
+        canje_falso(monkeypatch)
+        self._lecturas(monkeypatch, error=ConnectionError("sin broker"))
+
+        with django_capture_on_commit_callbacks(execute=True):
+            respuesta = self._volver(cliente, flujo, codigo="codigo-de-un-uso")
+
+        assert respuesta.status_code == status.HTTP_200_OK
+        assert CuentaConectada.objects.get().estado == CuentaConectada.Estado.CONECTADA
+
+    def test_cancelar_no_encola_ninguna_lectura(
+        self, cliente, monkeypatch, django_capture_on_commit_callbacks
+    ):
+        flujo = self._flujo(cliente)
+        canje_falso(monkeypatch)
+        encoladas = self._lecturas(monkeypatch)
+
+        with django_capture_on_commit_callbacks(execute=True):
+            self._volver(cliente, flujo, error="access_denied")
+
+        assert encoladas == []
+
     def test_cancelar_no_crea_cuenta_conectada(self, cliente, monkeypatch):
         """Criterio de FE-03, verificado desde el callback."""
         flujo = self._flujo(cliente)
