@@ -37,6 +37,29 @@ def pedir(client, **extra):
     )
 
 
+class RespuestaGemini:
+    """Lo que `requests.post` devuelve; solo lo que lee el proveedor."""
+
+    def __init__(self, cuerpo, status_code=200):
+        self.status_code = status_code
+        self._cuerpo = cuerpo
+
+    def json(self):
+        return self._cuerpo
+
+
+def respuesta_gemini(texto=None, *, partes=None, status_code=200, cuerpo=None):
+    """Una respuesta de generateContent con un candidato, o el cuerpo que se pida."""
+    if cuerpo is None:
+        partes = partes if partes is not None else [{"text": texto}]
+        cuerpo = {
+            "candidates": [
+                {"content": {"role": "model", "parts": partes}, "finishReason": "STOP"}
+            ]
+        }
+    return RespuestaGemini(cuerpo, status_code)
+
+
 def crear_uso(organizacion_id=ORG, *, nombre=None, minutos=120):
     suscripcion_id = uuid4()
     if nombre is not None:
@@ -101,7 +124,7 @@ class AutorizacionAsistenteTests(TestCase):
 
 
 class ContextoAsistenteTests(TestCase):
-    @override_settings(ANTHROPIC_API_KEY="")
+    @override_settings(GEMINI_API_KEY="")
     def test_solo_ve_datos_de_su_tenant_y_sin_identificadores(self):
         crear_uso(nombre="Servicio Propio")
         crear_uso(OTRA_ORG, nombre="Servicio Ajeno", minutos=999)
@@ -155,7 +178,7 @@ class RespuestaAsistenteTests(TestCase):
         _, kwargs = proveedor.call_args
         self.assertLessEqual(kwargs["timeout"], 3.5)
 
-    @override_settings(ANTHROPIC_API_KEY="")
+    @override_settings(GEMINI_API_KEY="")
     def test_sin_clave_degrada_con_resumen_local(self):
         crear_uso(nombre="Streaming")
 
@@ -328,28 +351,16 @@ class PayloadProveedorTests(TestCase):
             {"uso_mensual": [{"servicio": "servicio_1", "dias_con_uso": 3}]},
         )
 
-    @override_settings(ANTHROPIC_API_KEY="clave-de-prueba")
-    def test_messages_create_recibe_el_payload_saneado(self):
-        import sys
-        import types
-
+    @override_settings(
+        GEMINI_API_KEY="clave-de-prueba", IA_MODELO="gemini-de-prueba", IA_MAX_TOKENS=256
+    )
+    def test_gemini_recibe_el_payload_saneado(self):
         from analytics.asistente import INSTRUCCIONES, consultar_proveedor
 
-        llamada = {}
-
-        class _Mensajes:
-            def create(self, **kwargs):
-                llamada.update(kwargs)
-                return types.SimpleNamespace(
-                    content=[types.SimpleNamespace(type="text", text="ok")]
-                )
-
-        class _Cliente:
-            def __init__(self, **kwargs):
-                self.messages = _Mensajes()
-
-        modulo = types.SimpleNamespace(Anthropic=_Cliente)
-        with patch.dict(sys.modules, {"anthropic": modulo}):
+        with patch(
+            "analytics.asistente.requests.post",
+            return_value=respuesta_gemini(texto="ok"),
+        ) as post:
             resultado = consultar_proveedor(
                 self.CONTEXTO,
                 timeout=1.0,
@@ -360,12 +371,26 @@ class PayloadProveedorTests(TestCase):
             )
 
         self.assertEqual(resultado, {"respuesta": "ok"})
-        self.assertEqual(llamada["system"], INSTRUCCIONES)
+        post.assert_called_once()
+        (url,), kwargs = post.call_args
         self.assertEqual(
-            set(llamada),
-            {"model", "max_tokens", "system", "messages"},
+            url,
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            "gemini-de-prueba:generateContent",
         )
-        prompt = llamada["messages"][0]["content"]
+        # La clave viaja en la cabecera: la URL aparece en errores y registros.
+        self.assertEqual(kwargs["headers"], {"x-goog-api-key": "clave-de-prueba"})
+        self.assertNotIn("clave-de-prueba", url)
+        self.assertEqual(kwargs["timeout"], 1.0)
+        cuerpo = kwargs["json"]
+        self.assertEqual(
+            set(cuerpo), {"systemInstruction", "contents", "generationConfig"}
+        )
+        self.assertEqual(cuerpo["systemInstruction"], {"parts": [{"text": INSTRUCCIONES}]})
+        self.assertEqual(cuerpo["generationConfig"], {"maxOutputTokens": 256})
+        self.assertEqual(len(cuerpo["contents"]), 1)
+        self.assertEqual(cuerpo["contents"][0]["role"], "user")
+        prompt = cuerpo["contents"][0]["parts"][0]["text"]
         self.assertIn("servicio_1", prompt)
         self.assertIn("2026-10", prompt)
         self.assertIn("123.45", prompt)
@@ -418,7 +443,7 @@ class CapacidadAsistenteTests(TestCase):
 
         self.assertIs(primera, segunda)
 
-    @override_settings(ANTHROPIC_API_KEY="clave-de-prueba")
+    @override_settings(GEMINI_API_KEY="clave-de-prueba")
     def test_una_plaza_ocupada_degrada_sin_llamar_al_proveedor_ni_consumir_cuota(
         self,
     ):
@@ -454,3 +479,136 @@ class CapacidadAsistenteTests(TestCase):
         self.assertEqual(
             ConsumoMensualIA.objects.values_list("llamadas", flat=True).get(), 1
         )
+
+
+@override_settings(GEMINI_API_KEY="clave-de-prueba")
+class ProveedorGeminiTests(TestCase):
+    """VI-22 con Gemini: cómo se lee la respuesta y cómo falla sin exponer la clave."""
+
+    CONTEXTO = {"uso_mensual": [], "recomendaciones": []}
+
+    def consultar(self, **comportamiento):
+        from analytics.asistente import consultar_proveedor
+
+        with patch("analytics.asistente.requests.post", **comportamiento):
+            return consultar_proveedor(self.CONTEXTO, timeout=1.0)
+
+    def test_une_las_partes_de_texto_y_omite_el_razonamiento(self):
+        resultado = self.consultar(
+            return_value=respuesta_gemini(
+                partes=[
+                    {"text": "Primero pienso en los datos.", "thought": True},
+                    {"text": "Revisa el "},
+                    {"text": "streaming."},
+                ]
+            )
+        )
+
+        self.assertEqual(resultado, {"respuesta": "Revisa el streaming."})
+
+    def test_recorta_la_respuesta_al_maximo(self):
+        from analytics.asistente import MAX_RESPUESTA
+
+        resultado = self.consultar(
+            return_value=respuesta_gemini("x" * (MAX_RESPUESTA + 50))
+        )
+
+        self.assertEqual(len(resultado["respuesta"]), MAX_RESPUESTA)
+
+    def test_una_consulta_bloqueada_falla(self):
+        with self.assertRaises(ValueError):
+            self.consultar(
+                return_value=respuesta_gemini(
+                    cuerpo={"promptFeedback": {"blockReason": "SAFETY"}}
+                )
+            )
+
+    def test_sin_texto_falla(self):
+        # Por ejemplo, cuando el razonamiento se gastó todos los tokens.
+        with self.assertRaises(ValueError):
+            self.consultar(
+                return_value=respuesta_gemini(
+                    cuerpo={
+                        "candidates": [
+                            {
+                                "content": {"parts": [{"text": "...", "thought": True}]},
+                                "finishReason": "MAX_TOKENS",
+                            }
+                        ]
+                    }
+                )
+            )
+
+    def test_un_error_de_gemini_falla_sin_mostrar_la_clave(self):
+        error = respuesta_gemini(
+            status_code=400,
+            cuerpo={
+                "error": {
+                    "code": 400,
+                    "status": "INVALID_ARGUMENT",
+                    "message": "API key not valid: clave-de-prueba",
+                }
+            },
+        )
+
+        with self.assertLogs("analytics.asistente", level="WARNING") as registros:
+            with self.assertRaises(RuntimeError) as fallo:
+                self.consultar(return_value=error)
+
+        registrado = "\n".join(registros.output)
+        self.assertIn("400", registrado)
+        self.assertIn("INVALID_ARGUMENT", registrado)
+        self.assertNotIn("clave-de-prueba", registrado)
+        self.assertNotIn("clave-de-prueba", str(fallo.exception))
+
+    @override_settings(GEMINI_API_KEY="")
+    def test_sin_clave_no_llama_a_gemini(self):
+        from analytics.politica_ia import ProveedorNoConfigurado
+
+        with patch("analytics.asistente.requests.post") as post:
+            with self.assertRaises(ProveedorNoConfigurado):
+                from analytics.asistente import consultar_proveedor
+
+                consultar_proveedor(self.CONTEXTO, timeout=1.0)
+
+        post.assert_not_called()
+
+    def test_con_gemini_el_asistente_responde(self):
+        crear_uso(nombre="Streaming")
+
+        with patch(
+            "analytics.asistente.requests.post",
+            return_value=respuesta_gemini("Revisa el streaming."),
+        ):
+            respuesta = pedir(self.client)
+
+        cuerpo = respuesta.json()
+        self.assertEqual(cuerpo["estado"], "ok")
+        self.assertIsNone(cuerpo["motivo"])
+        self.assertEqual(cuerpo["respuesta"], "Revisa el streaming.")
+
+    def test_si_gemini_no_responde_a_tiempo_el_motivo_es_timeout(self):
+        import requests
+
+        crear_uso(nombre="Streaming")
+
+        with patch(
+            "analytics.asistente.requests.post",
+            side_effect=requests.Timeout("lento"),
+        ):
+            respuesta = pedir(self.client)
+
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(respuesta.json()["motivo"], "timeout")
+
+    def test_sin_conexion_el_motivo_es_proveedor_no_disponible(self):
+        import requests
+
+        with patch(
+            "analytics.asistente.requests.post",
+            side_effect=requests.ConnectionError("sin red"),
+        ):
+            respuesta = pedir(self.client)
+
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(respuesta.json()["motivo"], "proveedor_no_disponible")

@@ -248,6 +248,16 @@ if [ "$SERVICIO" = "connectors" ]; then
     echo "   ojoalgasto-conectores: no existe en $NS_NUCLEO; no se podrán conectar cuentas de correo (k8s/README.md)" >&2
   fi
 fi
+# La clave de Gemini también va aparte y es opcional: sin ella analytics
+# funciona, pero el asistente responde con el resumen automático. Si no está en
+# el núcleo no se toca la del satélite, por si se creó directamente ahí.
+if [ "$SERVICIO" = "analytics" ]; then
+  if [ -n "$(kubectl get secret ojoalgasto-ia -n "$NS_NUCLEO" -o name 2>/dev/null)" ]; then
+    trasladar_secreto ojoalgasto-ia GEMINI_API_KEY
+  else
+    echo "   ojoalgasto-ia: no existe en $NS_NUCLEO; el asistente responderá con el resumen automático" >&2
+  fi
+fi
 # S3-FE-21: lo que usan SOLO los Jobs de alertas (el secreto del directorio y
 # la cuenta de correo), en un Secret aparte para que la API no lo reciba. Si
 # el núcleo todavía no lo tiene, el despliegue sigue: los Jobs lo referencian

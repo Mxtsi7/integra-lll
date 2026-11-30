@@ -6,8 +6,9 @@
 # Usa el PostgreSQL (esquema `analytics`, cuenta propia) y el RabbitMQ del
 # núcleo; no usa Redis ni Celery.
 #
-# Sin ANTHROPIC_API_KEY (no está en ningún Secret del clúster) lo que usa IA
-# contesta que no está disponible; las recomendaciones por reglas no la
+# La IA del asistente es Gemini. Su clave va en el Secret aparte y opcional
+# `ojoalgasto-ia` (GEMINI_API_KEY), y solo la lee la API. Sin él, el asistente
+# responde con el resumen automático; las recomendaciones por reglas no lo
 # necesitan.
 apiVersion: v1
 kind: Service
@@ -62,7 +63,24 @@ spec:
           imagePullPolicy: Always
           command: [gunicorn, 'analytics_config.wsgi:application', '--bind', '0.0.0.0:8004', '--workers', '1', '--timeout', '60', '--access-logfile', '-']
           envFrom: *config
-          env: *entorno
+          # Lo mismo que *entorno más la clave de Gemini: solo la API llama a la IA.
+          env:
+            - name: SECRET_KEY
+              valueFrom:
+                secretKeyRef: { name: ojoalgasto, key: SECRET_KEY }
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: { name: ojoalgasto-bd-analytics, key: DATABASE_URL }
+            - name: ELIMINACION_INTERNA_SECRET
+              valueFrom:
+                secretKeyRef: { name: ojoalgasto, key: ELIMINACION_INTERNA_SECRET }
+            - name: RABBITMQ_URL
+              valueFrom:
+                secretKeyRef: { name: ojoalgasto-rabbitmq, key: RABBITMQ_URL }
+            - { name: ESQUEMA_BD, value: analytics }
+            - name: GEMINI_API_KEY
+              valueFrom:
+                secretKeyRef: { name: ojoalgasto-ia, key: GEMINI_API_KEY, optional: true }
           ports: [{ name: http, containerPort: 8004 }]
           startupProbe:
             httpGet: &salud

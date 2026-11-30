@@ -25,7 +25,9 @@ import re
 import unicodedata
 from datetime import date
 from decimal import Decimal
+from urllib.parse import quote
 
+import requests
 from django.conf import settings
 from django.db import DatabaseError
 from django.utils import timezone
@@ -425,44 +427,79 @@ def prompt_de_usuario(contexto: dict, mensaje: str) -> str:
     return f"DATOS (JSON):\n{datos}\n\nPREGUNTA:\n{pregunta}"
 
 
+URL_GEMINI = "https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent"
+
+
 def consultar_proveedor(contexto: dict, *, timeout: float, mensaje: str = "") -> dict:
-    """Llama a Anthropic con el wrapper común de la política.
+    """Llama a Gemini (generateContent) con el wrapper común de la política.
 
     Es síncrono a propósito: la vista de Django también lo es y así la cuota
-    se descuenta en el mismo hilo/transacción de la petición. La importación
-    es perezosa para que los tests y el arranque sin SDK sigan funcionando.
+    se descuenta en el mismo hilo/transacción de la petición. Sin reintentos:
+    la política ya acota el tiempo y la cuota. La clave va en la cabecera y
+    nunca en la URL, porque la URL aparece en errores y registros.
     """
-    clave = getattr(settings, "ANTHROPIC_API_KEY", "")
+    clave = getattr(settings, "GEMINI_API_KEY", "")
     if not clave:
-        raise ProveedorNoConfigurado("Falta ANTHROPIC_API_KEY")
+        raise ProveedorNoConfigurado("Falta GEMINI_API_KEY")
 
+    modelo = getattr(settings, "IA_MODELO", "gemini-3.5-flash-lite")
     try:
-        import anthropic
-    except ImportError as exc:  # pragma: no cover - depende del entorno
-        raise ProveedorNoConfigurado("El SDK de Anthropic no está instalado") from exc
+        respuesta = requests.post(
+            URL_GEMINI.format(modelo=quote(modelo, safe="")),
+            headers={"x-goog-api-key": clave},
+            json={
+                "systemInstruction": {"parts": [{"text": INSTRUCCIONES}]},
+                "contents": [
+                    {"role": "user", "parts": [{"text": prompt_de_usuario(contexto, mensaje)}]}
+                ],
+                # Sin temperature ni thinkingConfig: los modelos nuevos ignoran la
+                # temperatura y no todos aceptan el mismo nivel de razonamiento, así
+                # que cambiar IA_MODELO no rompe la petición.
+                "generationConfig": {
+                    "maxOutputTokens": getattr(settings, "IA_MAX_TOKENS", 512)
+                },
+            },
+            timeout=timeout,
+        )
+    except requests.Timeout as exc:
+        raise TimeoutError("Gemini no respondió a tiempo") from exc
 
-    cliente = anthropic.Anthropic(
-        api_key=clave,
-        timeout=timeout,
-        # Sin reintentos ocultos: la política ya acota el tiempo y la cuota.
-        max_retries=0,
-    )
-    respuesta = cliente.messages.create(
-        model=getattr(settings, "IA_MODELO", "claude-3-5-haiku-latest"),
-        max_tokens=getattr(settings, "IA_MAX_TOKENS", 512),
-        system=INSTRUCCIONES,
-        messages=[
-            {
-                "role": "user",
-                "content": prompt_de_usuario(contexto, mensaje),
-            }
-        ],
-    )
-    texto = " ".join(
-        bloque.text
-        for bloque in getattr(respuesta, "content", [])
-        if getattr(bloque, "type", None) == "text"
+    if respuesta.status_code >= 400:
+        # Solo el código y el estado de Google: el mensaje puede repetir lo enviado.
+        log.warning(
+            "gemini_error status=%s estado=%s",
+            respuesta.status_code,
+            _estado_de_error_gemini(respuesta),
+        )
+        raise RuntimeError(f"Gemini respondió {respuesta.status_code}")
+
+    return {"respuesta": _texto_de_gemini(respuesta.json())[:MAX_RESPUESTA]}
+
+
+def _estado_de_error_gemini(respuesta) -> str:
+    """El `error.status` de Google (p. ej. INVALID_ARGUMENT), o "desconocido"."""
+    try:
+        estado = respuesta.json()["error"]["status"]
+    except (ValueError, TypeError, KeyError):
+        return "desconocido"
+    return sanear_texto(estado, limite=60) if isinstance(estado, str) else "desconocido"
+
+
+def _texto_de_gemini(datos) -> str:
+    """El texto del primer candidato, sin las partes de razonamiento."""
+    if not isinstance(datos, dict):
+        raise ValueError("Gemini devolvió una respuesta inválida")
+    bloqueo = (datos.get("promptFeedback") or {}).get("blockReason")
+    if bloqueo:
+        raise ValueError(f"Gemini bloqueó la consulta ({sanear_texto(str(bloqueo), limite=40)})")
+    candidatos = datos.get("candidates") or []
+    primero = candidatos[0] if candidatos and isinstance(candidatos[0], dict) else {}
+    partes = (primero.get("content") or {}).get("parts") or []
+    texto = "".join(
+        parte["text"]
+        for parte in partes
+        if isinstance(parte, dict) and isinstance(parte.get("text"), str) and not parte.get("thought")
     ).strip()
     if not texto:
-        raise ValueError("El proveedor devolvió una respuesta vacía")
-    return {"respuesta": texto[:MAX_RESPUESTA]}
+        raise ValueError("Gemini devolvió una respuesta vacía")
+    return texto
